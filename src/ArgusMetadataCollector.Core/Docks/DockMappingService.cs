@@ -1,8 +1,10 @@
 using System.Text.RegularExpressions;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using RMTecnologia.ArgusMetadataCollector.Core.Analytics;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Events;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 
 namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
@@ -51,6 +53,10 @@ public partial class DockMappingService : IDockMappingService
             throw new ArgumentException("O fim da vigência deve ser posterior ao início.");
         if (!await _db.Cameras.AnyAsync(x => x.Id == cameraId, cancellationToken))
             throw new KeyNotFoundException($"Câmera {cameraId} não encontrada.");
+
+        if (validToUtc is null && ScenarioTypes.IsCounting(await LatestScenarioTypeAsync(cameraId, scenarioKey, cancellationToken)))
+            throw new BusinessRuleException(
+                $"O cenário {scenarioKey} é uma contagem de cruzamentos: o total é acumulado e não indica doca ocupada. Acompanhe-o em Analíticos.");
 
         var overlapping = await _db.DockMappings.AsNoTracking()
             .Where(x => x.CameraId == cameraId && x.ScenarioKey == scenarioKey)
@@ -129,6 +135,10 @@ public partial class DockMappingService : IDockMappingService
                 names.Add(name);
         }
 
+        var types = new Dictionary<string, string?>();
+        foreach (var s in seen)
+            types[s.Key] = await LatestScenarioTypeAsync(cameraId, s.Key, cancellationToken);
+
         var now = _time.GetUtcNow().UtcDateTime;
         var resolver = await CreateResolverAsync(new[] { cameraId }, cancellationToken);
         return seen.Select(s => s.Key).Union(declared.Keys)
@@ -137,7 +147,7 @@ public partial class DockMappingService : IDockMappingService
             {
                 var s = seen.FirstOrDefault(x => x.Key == k);
                 return new KnownScenario(k, declared.GetValueOrDefault(k) ?? new List<string>(), s?.Count ?? 0, s?.Last,
-                    k != "ANY", resolver.Resolve(cameraId, k, now));
+                    k != "ANY" && !ScenarioTypes.IsCounting(types.GetValueOrDefault(k)), resolver.Resolve(cameraId, k, now), types.GetValueOrDefault(k));
             })
             .ToList();
     }
@@ -181,6 +191,14 @@ public partial class DockMappingService : IDockMappingService
     public async Task<IReadOnlySet<string>> DisabledDockCodesAsync(CancellationToken cancellationToken = default) =>
         (await _db.Docks.AsNoTracking().Where(x => !x.Enabled).Select(x => x.Code).ToListAsync(cancellationToken))
             .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+    private Task<string?> LatestScenarioTypeAsync(int cameraId, string scenarioKey, CancellationToken cancellationToken) =>
+        _db.MetadataEvents.AsNoTracking()
+            .Where(e => e.CameraId == cameraId && e.ScenarioKey == scenarioKey
+                && e.Items.Any(i => i.Group == MessageItemGroup.Data && i.Name == ScenarioTypes.ItemName))
+            .OrderByDescending(e => e.ReceivedAtUtc).ThenByDescending(e => e.Id)
+            .Select(e => e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == ScenarioTypes.ItemName).Select(i => i.Value).FirstOrDefault())
+            .FirstOrDefaultAsync(cancellationToken);
 
     private static DockInfo Info(string code, IEnumerable<DockMapping> mappings, Dock? dock, DateTime now)
     {

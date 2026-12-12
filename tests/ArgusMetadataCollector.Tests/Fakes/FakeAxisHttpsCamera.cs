@@ -2,6 +2,7 @@ using System.Net;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 using System.Text;
+using System.Text.Json;
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Hosting.Server;
@@ -86,6 +87,67 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Quando verdadeiro, apidiscovery responde sem pedir autenticação.</summary>
     public bool AnonymousApiDiscovery { get; set; }
 
+    /// <summary>Textos no vídeo, por identificador.</summary>
+    public SortedDictionary<int, string> Overlays { get; } = new();
+
+    /// <summary>Valores dos slots #D1 a #D16.</summary>
+    public Dictionary<int, string> Slots { get; } = new();
+
+    /// <summary>Chamadas aceitas às APIs de overlay: método ou <c>settext:slot</c>.</summary>
+    public List<string> OverlayCalls { get; } = new();
+
+    /// <summary>Último corpo de addText/setText.</summary>
+    public JsonElement LastOverlayParameters { get; private set; }
+
+    /// <summary>Status HTTP forçado nas APIs de overlay.</summary>
+    public int? OverlayFailure { get; set; }
+
+    /// <summary>Corpo de settext com HTTP 200.</summary>
+    public string SetTextResponse { get; set; } = "OK";
+
+    /// <summary>Lista os textos já com os valores no lugar dos slots.</summary>
+    public bool ListsRenderedText { get; set; }
+
+    /// <summary>Reinício: os textos ganham os menores identificadores livres e os slots ficam vazios.</summary>
+    public void RebootOverlays(params int[] order)
+    {
+        var texts = order.Select(i => Overlays[i]).ToList();
+        Overlays.Clear();
+        Slots.Clear();
+        for (var i = 0; i < texts.Count; i++)
+            Overlays[i] = texts[i];
+    }
+
+    private string Overlay(JsonElement request)
+    {
+        var method = request.GetProperty("method").GetString()!;
+        var parameters = request.TryGetProperty("params", out var p) ? p.Clone() : default;
+        OverlayCalls.Add(method);
+        string Error(int code, string message) => JsonSerializer.Serialize(new { apiVersion = "1.0", error = new { code, message } });
+        string Ok(object data) => JsonSerializer.Serialize(new { apiVersion = "1.0", context = "argus", method, data });
+        switch (method)
+        {
+            case "list":
+                return Ok(new { imageOverlays = Array.Empty<object>(), textOverlays = Overlays.Select(o => new { camera = 1, identity = o.Key,
+                    text = ListsRenderedText ? System.Text.RegularExpressions.Regex.Replace(o.Value, @"#D(\d+)", m => Slots.GetValueOrDefault(int.Parse(m.Groups[1].Value), "")) : o.Value }) });
+            case "addText":
+                LastOverlayParameters = parameters;
+                var identity = Enumerable.Range(0, 100).First(i => !Overlays.ContainsKey(i));
+                Overlays[identity] = parameters.GetProperty("text").GetString()!;
+                return Ok(new { camera = 1, identity });
+            case "setText":
+                LastOverlayParameters = parameters;
+                if (parameters.TryGetProperty("camera", out _) || !Overlays.ContainsKey(parameters.GetProperty("identity").GetInt32()))
+                    return Error(302, "Invalid identity");
+                Overlays[parameters.GetProperty("identity").GetInt32()] = parameters.GetProperty("text").GetString()!;
+                return Ok(new { });
+            case "remove":
+                return Overlays.Remove(parameters.GetProperty("identity").GetInt32()) ? Ok(new { }) : Error(302, "Invalid identity");
+            default:
+                return Error(102, "Method not supported");
+        }
+    }
+
     public static async Task<FakeAxisHttpsCamera> StartAsync(X509Certificate2 certificate, bool apiDiscoverySupported = true, bool digest = true)
     {
         var builder = WebApplication.CreateSlimBuilder();
@@ -115,6 +177,28 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
                 return Results.StatusCode(401);
             self.LastSoapContentType = context.Request.ContentType;
             return Results.Text(self.EventInstancesXml, "application/soap+xml; charset=utf-8");
+        });
+
+        app.MapPost("/axis-cgi/dynamicoverlay/dynamicoverlay.cgi", async (HttpContext context) =>
+        {
+            if (self!.OverlayFailure is { } status)
+                return Results.StatusCode(status);
+            if (!Authorized(context))
+                return Results.StatusCode(401);
+            using var body = await JsonDocument.ParseAsync(context.Request.Body);
+            return new AxisJsonResult(self.Overlay(body.RootElement));
+        });
+
+        app.MapGet("/axis-cgi/dynamicoverlay.cgi", (HttpContext context) =>
+        {
+            if (self!.OverlayFailure is { } status)
+                return Results.StatusCode(status);
+            if (!Authorized(context))
+                return Results.StatusCode(401);
+            var slot = int.Parse(context.Request.Query["text_index"]!);
+            self.OverlayCalls.Add($"settext:{slot}");
+            self.Slots[slot] = context.Request.Query["text"]!;
+            return Results.Text(self.SetTextResponse);
         });
 
         bool Authorized(HttpContext context)

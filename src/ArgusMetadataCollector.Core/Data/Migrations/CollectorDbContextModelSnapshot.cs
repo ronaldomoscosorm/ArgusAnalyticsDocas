@@ -81,6 +81,67 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("CameraCredentials");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CameraOverlay", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AppliedLayout")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AppliedText")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("BackgroundColor")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CameraId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("FirstSlot")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("FontSize")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("Identity")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Position")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Template")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("TextColor")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CameraId", "Kind")
+                        .IsUnique();
+
+                    b.ToTable("CameraOverlays");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CaptureIncident", b =>
                 {
                     b.Property<long>("Id")
@@ -621,6 +682,75 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("NotificationRecipients");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.OverlayConfiguration", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("ManualResetUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("ResetMinutes")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("OverlayConfigurations");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PeopleCounter", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CameraId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Device")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Direction")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("LastCrossingUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long>("LastEventId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("LastResetUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<long?>("LastTotal")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long>("PeriodCount")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("PeriodStartUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("ScenarioKey")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CameraId", "Device", "ScenarioKey")
+                        .IsUnique();
+
+                    b.ToTable("PeopleCounters");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.RawMessage", b =>
                 {
                     b.Property<long>("Id")
@@ -755,6 +885,15 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Navigation("Camera");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CameraOverlay", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.Camera", null)
+                        .WithMany()
+                        .HasForeignKey("CameraId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CaptureIncident", b =>
                 {
                     b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CaptureSession", "CaptureSession")
@@ -859,6 +998,15 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .IsRequired();
 
                     b.Navigation("MetadataEvent");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PeopleCounter", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.Camera", null)
+                        .WithMany()
+                        .HasForeignKey("CameraId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.RawMessage", b =>

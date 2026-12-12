@@ -113,3 +113,13 @@ public enum NotificationStatus
     /// <summary>Doca sem destinatários e sem lista geral.</summary>
     NoRecipients = 3
 }
+
+/// <summary>Conteúdo de um overlay.</summary>
+public enum OverlayKind
+{
+    /// <summary>Contagem da própria câmera.</summary>
+    Camera = 1,
+
+    /// <summary>Soma de todas as câmeras do site.</summary>
+    Summary = 2
+}

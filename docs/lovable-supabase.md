@@ -6,6 +6,8 @@ O coletor é o único que escreve. O Lovable só lê, através de **views no esq
 
 ---
 
+> **Atenção:** não rode o SQL deste arquivo de novo depois de `separacao-clientes-sites.sql`: recriaria o acesso a todos os clientes.
+
 ## 1. Como os dados estão organizados
 
 O coletor replica no esquema **`argus`** a cada 30 s. Esse esquema não aparece na API REST do Supabase e tem RLS ligado sem políticas, então ninguém de fora lê nada até este guia ser aplicado.

@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, ReplicationStatus, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, ReplicationStatus, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -36,6 +36,7 @@ export const collectorApi = {
   deleteDockMapping: (id: number) => data(apiSend<{ id: number }>("DELETE", `/api/dock-mappings/${id}`)),
   dockStays: (filters: DockStayFilters) => data(apiGet<DockStayReport>("/api/dock-stays", filters)),
   dockStaysCsvUrl: (filters: DockStayFilters) => buildUrl("/api/dock-stays/export/csv", filters),
+  analytics: (filters: AnalyticsFilters) => data(apiGet<AnalyticsReport>("/api/analytics", filters)),
   notificationChannel: () => data(apiGet<NotificationChannel>("/api/notifications/channel")),
   updateNotificationChannel: (body: { enabled: boolean; senderAddress: string; connectionString?: string; removeConnectionString?: boolean }) =>
     data(apiSend<NotificationChannel>("PUT", "/api/notifications/channel", body)),
@@ -44,6 +45,14 @@ export const collectorApi = {
   addNotificationRecipient: (body: { dockCode?: string; address: string }) => data(apiSend<NotificationRecipient>("POST", "/api/notifications/recipients", body)),
   deleteNotificationRecipient: (id: number) => data(apiSend<{ id: number }>("DELETE", `/api/notifications/recipients/${id}`)),
   notifications: () => data(apiGet<DockNotification[]>("/api/notifications", { limit: 200 })),
+  overlays: () => data(apiGet<OverlayOverview>("/api/overlays")),
+  updateOverlays: (body: { enabled: boolean; resetTime: string }) => apiSend<OverlayOverview>("PUT", "/api/overlays", body),
+  resetOverlays: () => apiSend<OverlayOverview>("POST", "/api/overlays/reset"),
+  overlayRules: (cameraId: number) => data(apiGet<OverlayRule[]>(`/api/overlays/cameras/${cameraId}/rules`)),
+  updateCameraOverlay: (cameraId: number, body: OverlayOptions & { counters: Pick<OverlayCounter, "device" | "scenarioKey" | "direction">[] }) =>
+    apiSend<OverlayOverview>("PUT", `/api/overlays/cameras/${cameraId}`, body),
+  updateSummaryOverlay: (body: Omit<OverlayOptions, "enabled"> & { cameraId: number | null }) => apiSend<OverlayOverview>("PUT", "/api/overlays/summary", body),
+  testOverlay: (cameraId: number) => apiSend<string>("POST", `/api/overlays/cameras/${cameraId}/test`),
   replication: () => data(apiGet<ReplicationStatus>("/api/replication")),
   updateReplication: (body: { enabled: boolean; connectionString?: string; rootCertificatePem?: string; removeConnectionString?: boolean }) =>
     data(apiSend<ReplicationStatus>("PUT", "/api/replication", body)),

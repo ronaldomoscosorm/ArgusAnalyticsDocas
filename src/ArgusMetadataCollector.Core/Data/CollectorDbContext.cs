@@ -28,6 +28,9 @@ public class CollectorDbContext : DbContext
     public DbSet<DockNotification> DockNotifications => Set<DockNotification>();
     public DbSet<ReplicationTarget> ReplicationTargets => Set<ReplicationTarget>();
     public DbSet<Dock> Docks => Set<Dock>();
+    public DbSet<OverlayConfiguration> OverlayConfigurations => Set<OverlayConfiguration>();
+    public DbSet<CameraOverlay> CameraOverlays => Set<CameraOverlay>();
+    public DbSet<PeopleCounter> PeopleCounters => Set<PeopleCounter>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {

@@ -205,7 +205,7 @@ const Docks = () => {
                         <TableCell className="text-sm">{s.declaredNames.join(", ") || <span className="text-muted-foreground">—</span>}</TableCell>
                         <TableCell className="text-right tabular-nums">{formatNumber(s.eventCount)}</TableCell>
                         <TableCell className="whitespace-nowrap">{formatUtcBR(s.lastSeenUtc)}</TableCell>
-                        <TableCell>{s.mappable ? (s.currentDockCode ?? <span className="text-muted-foreground">sem vínculo</span>) : <span className="text-xs text-muted-foreground">agregado de todos os cenários — não é doca</span>}</TableCell>
+                        <TableCell>{s.mappable ? (s.currentDockCode ?? <span className="text-muted-foreground">sem vínculo</span>) : <span className="text-xs text-muted-foreground">{s.scenarioKey === "ANY" ? "agregado de todos os cenários — não é doca" : "contagem de cruzamentos — veja em Analíticos"}</span>}</TableCell>
                         <TableCell className="text-right">
                           {s.mappable && !s.currentDockCode && (
                             <Button size="sm" variant="outline" onClick={() => setLinking(s)}><Link2 className="mr-1 h-4 w-4" />Vincular</Button>
@@ -221,7 +221,7 @@ const Docks = () => {
                   <Label htmlFor="manual">Outro cenário (número)</Label>
                   <Input id="manual" className="w-32" inputMode="numeric" value={manualKey} onChange={(e) => setManualKey(e.target.value.replace(/\D/g, ""))} />
                 </div>
-                <Button variant="outline" disabled={!manualKey} onClick={() => setLinking({ scenarioKey: manualKey, declaredNames: [], eventCount: 0, lastSeenUtc: null, mappable: true, currentDockCode: null })}>
+                <Button variant="outline" disabled={!manualKey} onClick={() => setLinking({ scenarioKey: manualKey, declaredNames: [], eventCount: 0, lastSeenUtc: null, mappable: true, currentDockCode: null, scenarioType: null })}>
                   Vincular
                 </Button>
               </div>

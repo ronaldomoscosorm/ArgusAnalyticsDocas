@@ -53,10 +53,11 @@ public interface IDockMappingService
 /// <param name="DeclaredNames">Nomes amigáveis declarados pela câmera para tópicos desse cenário.</param>
 /// <param name="EventCount">Eventos gravados com esse cenário.</param>
 /// <param name="LastSeenUtc">Recebimento mais recente.</param>
-/// <param name="Mappable">Falso para ANY (agregado).</param>
+/// <param name="Mappable">Falso para ANY (agregado) e para contagem de cruzamentos, que não mede ocupação.</param>
 /// <param name="CurrentDockCode">Doca do vínculo vigente agora, se houver.</param>
+/// <param name="ScenarioType">Último tipo publicado pela câmera (ex.: OccupancyInArea, CrosslineCounting).</param>
 public sealed record KnownScenario(string ScenarioKey, IReadOnlyList<string> DeclaredNames, long EventCount, DateTime? LastSeenUtc,
-    bool Mappable, string? CurrentDockCode);
+    bool Mappable, string? CurrentDockCode, string? ScenarioType);
 
 /// <summary>Doca e sua situação.</summary>
 /// <param name="DockCode">Código em maiúsculas.</param>

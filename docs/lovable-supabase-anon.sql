@@ -1,3 +1,4 @@
+-- NÃO rode de novo depois de separacao-clientes-sites.sql: recriaria o acesso a todos os clientes.
 -- Leitura para usuários autenticados
 grant usage on schema argus to anon, authenticated;
 grant select on argus.collectors, argus.cameras, argus.dock_mappings,
