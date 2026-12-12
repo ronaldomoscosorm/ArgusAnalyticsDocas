@@ -85,27 +85,26 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 **Painel e Supabase**
 1. Publicar o Lovable (Publish → Update) e conferir `/indicadores`: impressão/PDF, celular, filtros de período.
-2. Página Indicadores: no relatório semanal, os cartões "Caminhões" e "Tempo livre %" ficaram sem a variação
-   contra a semana anterior. Ajuste pequeno no Lovable.
-3. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
-4. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas, o IP da câmera e que o painel aceita
+2. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
+3. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas, o IP da câmera e que o painel aceita
    gravação anônima em `dock_settings`.
 
 **Coletor e câmera (Windows DESKTOP-MB82VKE)**
-5. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
-6. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
-7. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
-8. Quedas de detecção do Object Analytics:
+4. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
+5. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
+6. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
+7. Quedas de detecção do Object Analytics:
    - o que revisar: área, filtros, classe `vehicle`, cenário `occupancyInArea`;
    - sensor da porta da doca na entrada digital da câmera.
-9. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
-10. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
+8. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
+9. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
 
 **Ambiente**
-11. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
+10. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
 
 **Concluído**
 - Indicadores de eficiência aplicados no Supabase, com o relatório semanal agendado. Página `/indicadores` criada no Lovable.
+- Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
 - Código no GitHub (`ArgusAnalyticsDocas`), com o Mac e a nuvem sincronizados na `main`.
 
 ## Cuidados
