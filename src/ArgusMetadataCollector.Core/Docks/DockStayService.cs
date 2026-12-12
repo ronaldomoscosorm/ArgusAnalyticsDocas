@@ -1,0 +1,152 @@
+using System.Globalization;
+using System.Text;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
+using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Export;
+using RMTecnologia.ArgusMetadataCollector.Core.Helpers;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+
+namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
+
+/// <inheritdoc />
+public class DockStayService : IDockStayService
+{
+    private const int MaxPeriodDays = 31;
+    private const int MaxToleranceSeconds = 600;
+
+    private static readonly string[] CsvHeader =
+    {
+        "camera_id", "dock_code", "start_utc", "start_brt", "end_utc", "end_brt", "duration_seconds", "duration", "level",
+        "end_status", "start_uncertain", "drops_merged", "longest_drop_seconds", "gap_tolerance_seconds", "minimum_duration_seconds"
+    };
+
+    private readonly CollectorDbContext _db;
+    private readonly IDockMappingService _docks;
+    private readonly DockStaySettings _settings;
+    private readonly ILogger<DockStayService> _logger;
+
+    public DockStayService(CollectorDbContext db, IDockMappingService docks, IOptions<DockStaySettings> settings, ILogger<DockStayService> logger)
+    {
+        _db = db ?? throw new ArgumentNullException(nameof(db));
+        _docks = docks ?? throw new ArgumentNullException(nameof(docks));
+        _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <inheritdoc />
+    public async Task<DockStayReport> ComputeAsync(DockStayQuery query, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        if (query.ToUtc <= query.FromUtc)
+            throw new ArgumentException("O fim do período deve ser posterior ao início.");
+        if (query.ToUtc - query.FromUtc > TimeSpan.FromDays(MaxPeriodDays))
+            throw new ArgumentException($"Período máximo: {MaxPeriodDays} dias.");
+        var tolerance = query.GapToleranceSeconds ?? _settings.GapToleranceSeconds;
+        var minimum = query.MinimumDurationSeconds ?? _settings.MinimumDurationSeconds;
+        if (tolerance is < 0 or > MaxToleranceSeconds)
+            throw new ArgumentException($"Tolerância deve estar entre 0 e {MaxToleranceSeconds} segundos.");
+        if (minimum is < 0 or > 86400)
+            throw new ArgumentException("Duração mínima deve estar entre 0 e 86400 segundos.");
+
+        var parameters = new DockStayParameters(tolerance, minimum, _settings.MaxSilenceSeconds, _settings.CountItemName,
+            (_settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels).OrderBy(l => l.FromSeconds).ToList());
+        var dockFilter = string.IsNullOrWhiteSpace(query.DockCode) ? null : query.DockCode.Trim();
+
+        var mappings = (await _docks.ListAsync(query.CameraId, cancellationToken))
+            .Where(m => m.ValidFromUtc < query.ToUtc && (m.ValidToUtc is null || m.ValidToUtc > query.FromUtc))
+            .Where(m => dockFilter is null || string.Equals(m.DockCode, dockFilter, StringComparison.OrdinalIgnoreCase))
+            .ToList();
+        var resolver = new DockResolver(mappings);
+
+        var summaries = new List<DockStaySummary>();
+        var stays = new List<DockStay>();
+        foreach (var camera in mappings.GroupBy(m => m.CameraId))
+        {
+            var keys = camera.Select(m => m.ScenarioKey).Distinct().ToList();
+            var events = await _db.MetadataEvents.AsNoTracking()
+                .Where(e => e.CameraId == camera.Key && e.ReceivedAtUtc >= query.FromUtc && e.ReceivedAtUtc < query.ToUtc
+                    && e.ScenarioKey != null && keys.Contains(e.ScenarioKey)
+                    // Initialized repete o estado atual com o horário da última mudança, que pode ser de dias antes.
+                    && e.Operation != PropertyOperation.Initialized)
+                .Select(e => new
+                {
+                    e.ScenarioKey,
+                    Time = e.CameraTimeUtc ?? e.ReceivedAtUtc,
+                    e.AnalyticsEventType,
+                    Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == parameters.CountItemName)
+                        .Select(i => i.Value).FirstOrDefault()
+                })
+                .ToListAsync(cancellationToken);
+
+            foreach (var dock in camera.GroupBy(m => m.DockCode, StringComparer.OrdinalIgnoreCase))
+            {
+                var samples = new List<DockSample>();
+                var ignored = 0;
+                foreach (var e in events)
+                {
+                    if (!string.Equals(resolver.Resolve(camera.Key, e.ScenarioKey, e.Time), dock.Key, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    int? count = null;
+                    if (string.IsNullOrEmpty(e.AnalyticsEventType))
+                    {
+                        if (int.TryParse(e.Count, NumberStyles.None, CultureInfo.InvariantCulture, out var parsed))
+                            count = parsed;
+                        else
+                            ignored++;
+                    }
+                    samples.Add(new DockSample(e.Time, e.ScenarioKey!, count));
+                }
+
+                var result = DockStayCalculator.Compute(camera.Key, dock.Key, samples, parameters, query.AsOfUtc);
+                stays.AddRange(result.Stays);
+                summaries.Add(new DockStaySummary(camera.Key, dock.Key, dock.Select(m => m.ScenarioKey).Distinct().OrderBy(k => k).ToList(),
+                    samples.Count(s => s.Count is not null), ignored, result.Stays.Count, result.Discarded,
+                    result.Stays.Sum(s => s.DurationSeconds),
+                    samples.Count == 0 ? null : samples.Min(s => s.TimeUtc), samples.Count == 0 ? null : samples.Max(s => s.TimeUtc)));
+            }
+        }
+
+        _logger.LogInformation("Permanências de {From:o} a {To:o} (câmera {CameraId}, doca {Dock}, tolerância {Tolerance}s, mínimo {Minimum}s): {Stays} em {Docks} doca(s)",
+            query.FromUtc, query.ToUtc, query.CameraId, dockFilter, tolerance, minimum, stays.Count, summaries.Count);
+        return new DockStayReport(query.FromUtc, query.ToUtc, parameters,
+            summaries.OrderBy(s => s.CameraId).ThenBy(s => s.DockCode).ToList(),
+            stays.OrderBy(s => s.StartUtc).ThenBy(s => s.DockCode).ToList());
+    }
+
+    /// <inheritdoc />
+    public async Task WriteCsvAsync(DockStayReport report, Stream output, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(report);
+        ArgumentNullException.ThrowIfNull(output);
+        await using var writer = new StreamWriter(output, new UTF8Encoding(encoderShouldEmitUTF8Identifier: true), leaveOpen: true);
+        await writer.WriteLineAsync(string.Join(';', CsvHeader));
+        foreach (var s in report.Stays)
+        {
+            string?[] values =
+            {
+                s.CameraId.ToString(CultureInfo.InvariantCulture), s.DockCode, Iso(s.StartUtc), Local(s.StartUtc), Iso(s.EndUtc), Local(s.EndUtc),
+                s.DurationSeconds.ToString("0.0", CultureInfo.InvariantCulture), Hms(s.DurationSeconds), s.Level, s.End.ToString(),
+                s.StartUncertain ? "true" : "false", s.DropsMerged.ToString(CultureInfo.InvariantCulture),
+                s.LongestDropSeconds.ToString("0.0", CultureInfo.InvariantCulture),
+                report.Parameters.GapToleranceSeconds.ToString(CultureInfo.InvariantCulture),
+                report.Parameters.MinimumDurationSeconds.ToString(CultureInfo.InvariantCulture)
+            };
+            await writer.WriteLineAsync(string.Join(';', values.Select(ExportService.CsvField)));
+        }
+        await writer.FlushAsync(cancellationToken);
+    }
+
+    private static string Iso(DateTime utc) => utc.ToString("yyyy-MM-ddTHH:mm:ss.fffZ", CultureInfo.InvariantCulture);
+
+    private static string Local(DateTime utc) =>
+        TimeZoneInfo.ConvertTimeFromUtc(DateTime.SpecifyKind(utc, DateTimeKind.Utc), BrazilTime.SaoPaulo).ToString("yyyy-MM-dd HH:mm:ss", CultureInfo.InvariantCulture);
+
+    private static string Hms(double seconds)
+    {
+        var t = TimeSpan.FromSeconds(Math.Floor(seconds));
+        return $"{(int)t.TotalHours:00}:{t.Minutes:00}:{t.Seconds:00}";
+    }
+}

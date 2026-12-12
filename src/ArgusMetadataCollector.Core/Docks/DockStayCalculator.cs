@@ -1,0 +1,156 @@
+using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
+
+namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
+
+/// <summary>Leitura de um cenário da doca usada no cálculo.</summary>
+/// <param name="TimeUtc">Horário da câmera (sem ele, o de recebimento).</param>
+/// <param name="ScenarioKey">Cenário de origem.</param>
+/// <param name="Count">Quantidade de objetos na área; nulo para eventos que só comprovam que os dados estavam chegando.</param>
+public readonly record struct DockSample(DateTime TimeUtc, string ScenarioKey, int? Count);
+
+/// <summary>Parâmetros efetivamente usados no cálculo.</summary>
+public sealed record DockStayParameters(int GapToleranceSeconds, int MinimumDurationSeconds, int MaxSilenceSeconds,
+    string CountItemName, IReadOnlyList<DockStayLevel> Levels);
+
+/// <summary>Como a permanência terminou.</summary>
+public enum DockStayEnd
+{
+    /// <summary>A área ficou vazia por mais que a tolerância.</summary>
+    Closed,
+
+    /// <summary>Ainda ocupada no último dado disponível; a duração é a observada até ali.</summary>
+    Open,
+
+    /// <summary>Os dados pararam de chegar (silêncio acima do limite); fim real desconhecido.</summary>
+    Interrupted
+}
+
+/// <summary>Permanência calculada de uma doca.</summary>
+/// <param name="CameraId">Câmera.</param>
+/// <param name="DockCode">Doca do vínculo.</param>
+/// <param name="StartUtc">Primeira contagem acima de zero.</param>
+/// <param name="EndUtc">Volta a zero que não foi seguida de nova ocupação dentro da tolerância; último dado quando aberta ou interrompida.</param>
+/// <param name="DurationSeconds">Fim menos início.</param>
+/// <param name="Level">Faixa atingida pela duração; nula abaixo da primeira.</param>
+/// <param name="End">Como terminou.</param>
+/// <param name="StartUncertain">Verdadeiro quando começa na primeira leitura disponível (início do período ou após interrupção): pode ter começado antes.</param>
+/// <param name="DropsMerged">Quedas a zero absorvidas pela tolerância.</param>
+/// <param name="LongestDropSeconds">Maior queda absorvida.</param>
+public sealed record DockStay(int CameraId, string DockCode, DateTime StartUtc, DateTime EndUtc, double DurationSeconds, string? Level,
+    DockStayEnd End, bool StartUncertain, int DropsMerged, double LongestDropSeconds);
+
+/// <summary>Resultado do cálculo de uma doca.</summary>
+/// <param name="Stays">Permanências consideradas.</param>
+/// <param name="Discarded">Ocupações mais curtas que a duração mínima, descartadas.</param>
+public sealed record DockStayResult(IReadOnlyList<DockStay> Stays, int Discarded);
+
+/// <summary>Cálculo de permanência a partir da contagem de objetos dos cenários de uma doca.</summary>
+/// <remarks>
+/// A doca está ocupada quando qualquer cenário vinculado conta ao menos um objeto. Quedas a zero de até
+/// <see cref="DockStayParameters.GapToleranceSeconds"/> não encerram a permanência. Ocupações menores que a duração
+/// mínima são descartadas. Nada é suposto sobre períodos sem dados.
+/// </remarks>
+public static class DockStayCalculator
+{
+    /// <remarks>
+    /// <c>asOfUtc</c>: instante atual, para acompanhamento em tempo real: a permanência ainda ocupada (ou em queda dentro da tolerância) fica em aberto
+    /// com duração até este instante, desde que o último dado não tenha mais que o silêncio máximo. Nulo: o fim é o último dado.
+    /// </remarks>
+    public static DockStayResult Compute(int cameraId, string dockCode, IEnumerable<DockSample> samples, DockStayParameters parameters,
+        DateTime? asOfUtc = null)
+    {
+        ArgumentNullException.ThrowIfNull(samples);
+        ArgumentNullException.ThrowIfNull(parameters);
+
+        var tolerance = TimeSpan.FromSeconds(parameters.GapToleranceSeconds);
+        var maxSilence = TimeSpan.FromSeconds(parameters.MaxSilenceSeconds);
+        var stays = new List<DockStay>();
+        var discarded = 0;
+        var counts = new Dictionary<string, int>();
+        Pending? current = null;
+        DateTime? last = null;
+        var stateUnknown = true;
+
+        void Finish(DockStayEnd end, DateTime endUtc)
+        {
+            var p = current!;
+            current = null;
+            var duration = (endUtc - p.Start).TotalSeconds;
+            if (end != DockStayEnd.Open && duration < parameters.MinimumDurationSeconds)
+            {
+                discarded++;
+                return;
+            }
+            stays.Add(new DockStay(cameraId, dockCode, p.Start, endUtc, duration, LevelOf(duration, parameters.Levels), end,
+                p.StartUncertain, p.Drops, p.LongestDrop));
+        }
+
+        foreach (var s in samples.OrderBy(x => x.TimeUtc))
+        {
+            if (last is { } previous && s.TimeUtc - previous > maxSilence)
+            {
+                if (current is not null)
+                    Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed, current.EmptySince ?? previous);
+                counts.Clear();
+                stateUnknown = true;
+            }
+            last = s.TimeUtc;
+            if (s.Count is not { } count)
+                continue;
+
+            var wasOccupied = counts.Values.Any(c => c > 0);
+            counts[s.ScenarioKey] = count;
+            var occupied = counts.Values.Any(c => c > 0);
+
+            if (!wasOccupied && occupied)
+            {
+                if (current?.EmptySince is { } emptySince && s.TimeUtc - emptySince <= tolerance)
+                {
+                    current.Drops++;
+                    current.LongestDrop = Math.Max(current.LongestDrop, (s.TimeUtc - emptySince).TotalSeconds);
+                    current.EmptySince = null;
+                }
+                else
+                {
+                    if (current?.EmptySince is { } end)
+                        Finish(DockStayEnd.Closed, end);
+                    current = new Pending(s.TimeUtc, stateUnknown);
+                }
+            }
+            else if (wasOccupied && !occupied && current is not null)
+            {
+                current.EmptySince = s.TimeUtc;
+            }
+            stateUnknown = false;
+        }
+
+        if (current is not null && asOfUtc is { } now)
+        {
+            if (now - last!.Value > maxSilence)
+                Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed, current.EmptySince ?? last.Value);
+            else if (current.EmptySince is { } emptySince && now - emptySince > tolerance)
+                Finish(DockStayEnd.Closed, emptySince);
+            else
+                Finish(DockStayEnd.Open, now);
+        }
+        else if (current is not null)
+        {
+            Finish(current.EmptySince is null ? DockStayEnd.Open : DockStayEnd.Closed, current.EmptySince ?? last!.Value);
+        }
+
+        return new DockStayResult(stays, discarded);
+    }
+
+    /// <summary>Maior faixa cujo início foi atingido; nula abaixo da primeira.</summary>
+    public static string? LevelOf(double durationSeconds, IEnumerable<DockStayLevel> levels) =>
+        levels.Where(l => durationSeconds >= l.FromSeconds).OrderByDescending(l => l.FromSeconds).FirstOrDefault()?.Name;
+
+    private sealed class Pending(DateTime start, bool startUncertain)
+    {
+        public DateTime Start { get; } = start;
+        public bool StartUncertain { get; } = startUncertain;
+        public DateTime? EmptySince { get; set; }
+        public int Drops { get; set; }
+        public double LongestDrop { get; set; }
+    }
+}

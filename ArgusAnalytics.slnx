@@ -1,0 +1,10 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/ArgusMetadataCollector.Api/ArgusMetadataCollector.Api.csproj" />
+    <Project Path="src/ArgusMetadataCollector.Core/ArgusMetadataCollector.Core.csproj" />
+    <Project Path="src/ArgusMetadataCollector/ArgusMetadataCollector.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/ArgusMetadataCollector.Tests/ArgusMetadataCollector.Tests.csproj" />
+  </Folder>
+</Solution>

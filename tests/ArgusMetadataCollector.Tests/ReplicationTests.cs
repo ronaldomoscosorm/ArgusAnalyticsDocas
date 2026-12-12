@@ -1,0 +1,153 @@
+using System.Net;
+using System.Net.Http.Json;
+using System.Text;
+using Microsoft.Extensions.DependencyInjection;
+using Npgsql;
+using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Docks;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
+using RMTecnologia.ArgusMetadataCollector.Core.Notifications;
+using RMTecnologia.ArgusMetadataCollector.Core.Replication;
+using RMTecnologia.ArgusMetadataCollector.Core.Services;
+using Xunit;
+
+namespace RMTecnologia.ArgusMetadataCollector.Tests;
+
+public class ReplicationTests
+{
+    private const string Secret = "s3nh@-F0rte/x";
+    private static readonly string SupabaseUri =
+        $"postgresql://postgres.abcdefghijklmnopqrst:{Uri.EscapeDataString(Secret)}@aws-0-sa-east-1.pooler.supabase.com:5432/postgres";
+
+    [Fact]
+    public void Parses_supabase_uri_and_forces_verified_tls()
+    {
+        var b = PostgresTarget.Parse(SupabaseUri);
+        Assert.Equal("aws-0-sa-east-1.pooler.supabase.com", b.Host);
+        Assert.Equal(5432, b.Port);
+        Assert.Equal("postgres.abcdefghijklmnopqrst", b.Username);
+        Assert.Equal(Secret, b.Password);
+        Assert.Equal("postgres", b.Database);
+        Assert.Equal(SslMode.VerifyFull, b.SslMode);
+        Assert.DoesNotContain(Secret, PostgresTarget.Describe(b));
+
+        Assert.Equal(SslMode.VerifyFull, PostgresTarget.Parse($"Host=db.x.supabase.co;Username=postgres;Password={Secret};SSL Mode=Disable").SslMode);
+        Assert.Equal(SslMode.Disable, PostgresTarget.Parse($"Host=127.0.0.1;Username=postgres;Password={Secret};SSL Mode=Disable").SslMode);
+    }
+
+    [Theory]
+    [InlineData("postgresql://postgres.abc:[YOUR-PASSWORD]@aws-0-sa-east-1.pooler.supabase.com:5432/postgres")]
+    [InlineData("postgresql://postgres.abc@aws-0-sa-east-1.pooler.supabase.com:5432/postgres")]
+    [InlineData("Host=;Username=x;Password=y")]
+    [InlineData("isto não é uma connection string")]
+    public void Rejects_incomplete_connection_strings_without_echoing_them(string value)
+    {
+        var ex = Assert.Throws<ArgumentException>(() => PostgresTarget.Parse(value));
+        Assert.DoesNotContain("supabase.com", ex.Message);
+        Assert.DoesNotContain("isto", ex.Message);
+        Assert.Equal("ok ***", PostgresTarget.Sanitize($"ok {Secret}", SupabaseUri));
+    }
+
+    [Fact]
+    public async Task Api_never_returns_the_password()
+    {
+        await using var host = await ApiHost.StartAsync();
+        Assert.Equal(HttpStatusCode.Conflict, (await host.Client.PostAsync("/api/replication/test", null)).StatusCode);
+
+        var invalid = await host.Client.PutAsJsonAsync("/api/replication", new { enabled = true, connectionString = SupabaseUri.Replace(Uri.EscapeDataString(Secret), "[YOUR-PASSWORD]") });
+        Assert.Equal(HttpStatusCode.BadRequest, invalid.StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest, (await host.Client.PutAsJsonAsync("/api/replication", new { enabled = true })).StatusCode);
+        Assert.Equal(HttpStatusCode.BadRequest,
+            (await host.Client.PutAsJsonAsync("/api/replication", new { enabled = false, connectionString = SupabaseUri, rootCertificatePem = "abc" })).StatusCode);
+
+        var saved = await host.Client.PutAsJsonAsync("/api/replication", new { enabled = false, connectionString = SupabaseUri });
+        Assert.Equal(HttpStatusCode.OK, saved.StatusCode);
+        var body = await (await host.Client.GetAsync("/api/replication")).Content.ReadAsStringAsync();
+        Assert.DoesNotContain("s3nh", body);
+        Assert.Contains("\"hasConnectionString\":true", body);
+        Assert.Contains("aws-0-sa-east-1.pooler.supabase.com:5432/postgres (usuário postgres.abcdefghijklmnopqrst)", body);
+    }
+
+    /// <summary>Contra um Postgres real: defina ARGUS_TEST_PG (ex.: Host=127.0.0.1;Port=55432;Username=postgres;Password=…;Database=postgres). Sem a variável, não executa.</summary>
+    [Fact]
+    public async Task Replicates_incrementally_and_idempotently_to_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using (var conn = new NpgsqlConnection(cs))
+        {
+            await conn.OpenAsync();
+            await new NpgsqlCommand("drop schema if exists argus cascade", conn).ExecuteNonQueryAsync();
+        }
+
+        var t0 = DateTime.UtcNow.AddMinutes(-30);
+        await using var db = await TestDatabase.CreateAsync();
+        int cameraId;
+        await using (var scope = db.Scope())
+        {
+            var sp = scope.ServiceProvider;
+            cameraId = (await sp.GetRequiredService<ICameraService>().CreateAsync("Doca P3285", "127.0.0.1", 554, 443)).Id;
+            await sp.GetRequiredService<IDockMappingService>().CreateAsync(cameraId, "1", "D01", t0.AddHours(-1), null);
+            var ctx = sp.GetRequiredService<CollectorDbContext>();
+            AddEvents(ctx, cameraId, t0, 0, 1500);
+            ctx.DockNotifications.Add(new DockNotification
+            {
+                CameraId = cameraId, DockCode = "D01", StayStartUtc = t0, Level = "Amarelo", TriggeredAtUtc = t0.AddSeconds(60), DurationSeconds = 60,
+                CreatedAtUtc = t0.AddSeconds(61), Status = NotificationStatus.Sent, Attempts = 1, Recipients = "a@empresa.com.br"
+            });
+            await ctx.SaveChangesAsync();
+
+            var replication = sp.GetRequiredService<IReplicationService>();
+            await replication.UpdateAsync(true, cs, null, false);
+            Assert.True((await replication.TestAsync()).Success);
+            var first = await replication.RunOnceAsync();
+            Assert.NotNull(first);
+            Assert.Equal(1500, first.Events);
+        }
+
+        await using (var scope = db.Scope())
+        {
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            AddEvents(ctx, cameraId, t0, 1500, 1520);
+            await ctx.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().SetDockEnabledAsync("d01", false);
+            var replication = scope.ServiceProvider.GetRequiredService<IReplicationService>();
+            Assert.Equal(20, (await replication.RunOnceAsync())!.Events);
+            Assert.Equal(0, (await replication.RunOnceAsync())!.Events);
+            var status = await replication.GetStatusAsync();
+            Assert.Equal(1520, status.EventsReplicated);
+            Assert.Equal(0, status.PendingEvents);
+            Assert.Null(status.LastError);
+        }
+
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        async Task<long> Count(string sql) => (long)(await new NpgsqlCommand(sql, check).ExecuteScalarAsync())!;
+        Assert.Equal(1520, await Count("select count(*) from argus.metadata_events"));
+        Assert.Equal(1, await Count("select count(*) from argus.cameras"));
+        Assert.Equal(1, await Count("select count(*) from argus.dock_mappings"));
+        Assert.Equal(1, await Count("select count(*) from argus.dock_notifications"));
+        Assert.Equal(1, await Count("select count(*) from argus.dock_stays where dock_code = 'D01' and level = 'Amarelo'"));
+        Assert.Equal(1520, await Count("select count(*) from argus.metadata_events where items @> '[{\"name\":\"total\"}]'"));
+        Assert.Equal(1, await Count("select count(*) from argus.docks where dock_code = 'D01' and not enabled"));
+        Assert.Equal(9, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
+    }
+
+    private static void AddEvents(CollectorDbContext ctx, int cameraId, DateTime t0, int from, int to)
+    {
+        for (var i = from; i < to; i++)
+        {
+            var time = t0.AddSeconds(i);
+            var raw = new RawMessage
+            {
+                CameraId = cameraId, ReceivedAtUtc = time, Format = "xml", Payload = Encoding.UTF8.GetBytes("<x/>"),
+                PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed
+            };
+            var e = new MetadataEvent { RawMessage = raw, CameraId = cameraId, ReceivedAtUtc = time, CameraTimeUtc = time, ScenarioKey = "1", AnalyticsEventType = "" };
+            e.Items.Add(new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = i < 1400 ? "1" : "0" });
+            ctx.MetadataEvents.Add(e);
+        }
+    }
+}

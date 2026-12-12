@@ -1,0 +1,33 @@
+## .NET build output
+bin/
+obj/
+publish/
+*.user
+*.suo
+
+## Runtime artifacts
+logs/
+/data/
+src/ArgusMetadataCollector/data/
+*.log
+watermark.json
+watermark.json.bak
+watermark.json.tmp
+
+## User secrets (caso o appsettings local tenha credencial real)
+secrets.json
+
+## IDE
+.vs/
+.idea/
+*.swp
+.DS_Store
+
+*.tsbuildinfo
+
+*.db
+*.db-shm
+*.db-wal
+
+# Build da interface (gerado por src/argus-collector-web)
+src/ArgusMetadataCollector/wwwroot/

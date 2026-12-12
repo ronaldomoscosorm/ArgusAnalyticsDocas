@@ -1,0 +1,282 @@
+# Coletor de Metadados AXIS (ArgusMetadataCollector)
+
+Coleta metadados de câmeras Axis em tempo real e armazena para consulta e exportação.
+
+## Stack
+
+- .NET 8 — serviço Windows (`net8.0-windows`) + biblioteca Core (`net8.0`) + API ASP.NET Core embutida no serviço
+- React 18 + Vite + TypeScript + Tailwind + shadcn/ui (padrão R&M), servida pelo próprio serviço
+- SQLite em modo WAL via EF Core 8 (migrações em `Core/Data/Migrations`)
+- Serilog (Console + File rolling + EventLog)
+
+## Estrutura
+
+```
+ArgusAnalytics/
+├── ArgusAnalytics.slnx
+├── samples/                                  # XMLs do AXIS Metadata Monitor
+├── src/
+│   ├── ArgusMetadataCollector/               # host do Windows Service (API + captura + retenção) e linha de comando
+│   ├── ArgusMetadataCollector.Api/           # controllers, DTOs, middlewares, Swagger
+│   ├── argus-collector-web/                  # interface React (Vite + TS + Tailwind + shadcn/ui)
+│   └── ArgusMetadataCollector.Core/          # entidades, banco, parser ONVIF, RTSP, sessões, retenção, consulta
+└── tests/
+    └── ArgusMetadataCollector.Tests/         # xUnit: parser, importação, RTSP simulado, sessões, retenção, API
+```
+
+## Estado atual
+
+| Item | Situação |
+|---|---|
+| Banco, entidades e migrações | Feito |
+| Parser ONVIF (eventos, namespaces, itens repetidos, DTD bloqueado) | Feito |
+| Importação de XML do Metadata Monitor e JSON de configuração | Feito (API e linha de comando) |
+| Cliente RTSP próprio: Digest, SDP, RTP intercalado sobre TCP, remontagem por marker, keepalive, TEARDOWN | Feito; **validado só com servidor simulado** |
+| Sessões: duração / até horário / contínua, prazo absoluto, reconexão progressiva (máx. 30 s), segmentos, incidentes, fila limitada, recuperação após reinício | Feito |
+| Credenciais cifradas (DPAPI) e linha de comando de administração | Feito |
+| Retenção por horário de recebimento, prévia e confirmação ao reduzir o prazo, tamanho do banco e espaço livre | Feito |
+| API local (câmeras, sessões, acompanhamento, incidentes, consulta de eventos, original, importação, diagnóstico) | Feito |
+| Interface web: acompanhamento, nova coleta (com revisão da política), câmeras, eventos, original, importação, diagnóstico | Feito |
+| Exportação JSONL, CSV e ZIP do XML original, em fluxo, com resumo antes do download | Feito |
+| Teste HTTPS/VAPIX: rede, certificado, autenticação Digest/Basic e API; certificado confiável ou validação ignorada por câmera | Feito |
+| Descoberta de eventos (GetEventInstances), filtros conferidos com os tópicos declarados | Feito |
+| Mapeamento cenário → doca com vigência; doca nos eventos e exportações | Feito |
+| Permanência por doca calculada pela contagem (tolerância, duração mínima, faixas), tela e CSV | Feito |
+| Réplica no Supabase (Postgres, esquema `argus`): câmeras, docas, sessões, eventos, permanências e alertas | Feito; testado com Postgres local, **Supabase real não validado** |
+| Alertas por e-mail (Azure Communication Services) a cada troca de faixa e liberação da doca, destinatários por doca | Feito; **envio real não validado** |
+| Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
+
+## Build e testes
+
+```bash
+dotnet build ArgusAnalytics.slnx
+dotnet test ArgusAnalytics.slnx
+```
+
+O host do serviço e os testes rodam em .NET 8; os testes usam `RollForward=Major` para rodar também em máquinas só com runtime mais novo.
+
+Nova migração:
+
+```bash
+dotnet tool restore
+cd src/ArgusMetadataCollector.Core
+dotnet ef migrations add <Nome> -o Data/Migrations
+```
+
+## Configuração (`src/ArgusMetadataCollector/appsettings.json`)
+
+- **`Storage:DatabasePath`** — arquivo SQLite (relativo ao executável). Padrão `data/collector.db`. As migrações são aplicadas na inicialização.
+- **`Parser:MaxDocumentBytes`** — tamanho máximo de documento XML (padrão 32 MB).
+- **`Kestrel:Endpoints:Http:Url`** — endereço da API. Padrão `http://127.0.0.1:5080` (somente a própria máquina).
+- **`Authentication:*`** — `Enabled` (padrão `false`) exige JWT Bearer; `JwtSecret` (≥ 32 caracteres) deve vir de variável de ambiente (`ArgusMetadataCollector_Authentication__JwtSecret`), nunca do arquivo. Habilite antes de expor a API na rede.
+- **`Retention:*`** — `Enabled` (padrão `true`), `IntervalMinutes` (60) e `BatchSize` (500 mensagens por transação).
+- **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (30, igual à regra Verde), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
+- **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
+- **`Notifications:*`** — monitor de alertas: `PollSeconds` (15), `LookbackHours` (12), `LateGraceMinutes` (15: trocas mais antigas, como com o serviço parado, não geram e-mail), `MaxAttempts` (5) e `SendTimeoutSeconds` (60). Remetente, connection string e destinatários são cadastrados na tela **Notificações**.
+- **`Capture:*`** — fila (`QueueCapacity`), reconexão (`InitialReconnectDelayMs`, `MaxReconnectDelayMs` = 30 s), timeouts, keepalive (0 = metade do timeout da câmera) e `AllowBasicAuthentication` (desligado: RTSP só com Digest e, no HTTPS, Basic só com o certificado da câmera validado; ligado: Basic também no RTSP e com validação ignorada, expondo a senha).
+
+### Credenciais
+
+Senhas são cifradas com DPAPI no escopo da máquina e gravadas no banco (`CameraCredentials`); nunca vão para URL, log, `appsettings.json` ou argumento de linha de comando. Foi usado DPAPI de máquina em vez do Credential Manager porque o cadastro é feito por um administrador e o serviço roda em outra conta (o Credential Manager é por usuário). Consequência: qualquer processo administrativo nesta máquina consegue decifrar — restrinja a ACL da pasta `data/`.
+
+## Retenção
+
+- Vale por sessão e usa o **horário de recebimento no coletor**: a cada `IntervalMinutes`, mensagens com `ReceivedAtUtc` anterior a (agora − dias) são excluídas junto com seus eventos e itens, em lotes curtos para não travar a gravação da coleta.
+- Sessões "sem exclusão automática" e arquivos importados nunca são excluídos automaticamente. Exportações são arquivos à parte e não são afetadas.
+- Reduzir o prazo exige confirmação: `GET /api/sessions/{id}/retention-preview?retentionDays=N` mostra quantas mensagens/eventos seriam excluídos; o `PUT /api/sessions/{id}/retention` só aplica com `confirmedAffectedMessages` igual (ou maior) ao valor atual da prévia, senão responde 409 com a prévia atualizada.
+- O SQLite reutiliza o espaço liberado, mas o arquivo não encolhe sozinho (VACUUM não é executado automaticamente porque bloquearia a coleta). Após a limpeza o WAL é reduzido com `wal_checkpoint(TRUNCATE)`.
+- Snapshots de configuração não são excluídos (são pequenos e necessários para interpretar os eventos retidos).
+
+## Interface web
+
+Com o serviço rodando, abra `http://127.0.0.1:5080` no próprio servidor. A captura não depende da interface: fechar o navegador não interrompe nada. Horários são exibidos em America/Sao_Paulo.
+
+Desenvolvimento: `cd src/argus-collector-web && bun run dev` (porta 8080, encaminha `/api` para o serviço em 5080).
+
+## Mapeamento de docas
+
+**Docas** vincula cenários do Object Analytics a docas. O vínculo é sempre cadastrado: cenário 1 não é a doca 1, e `ScenarioANY` (agregado) não pode ser vinculado.
+
+- A tela lista os cenários vistos nos eventos e os nomes declarados pela câmera, só para ajudar a conferir; nenhuma doca é sugerida.
+- Cada vínculo tem vigência [início, fim). O início pode ser no passado, para interpretar eventos já coletados. Vigências sobrepostas do mesmo cenário são recusadas.
+- Para trocar a doca, encerre o vínculo e crie outro: os eventos antigos continuam com a doca da época. Excluir é só para vínculo cadastrado por engano.
+- Na consulta e nas exportações JSONL/CSV, `dockCode` vem do vínculo vigente no horário informado pela câmera (sem ele, o de recebimento). Sem vínculo, fica vazio. Os eventos gravados não são alterados.
+- Cada doca pode ser **ativada ou desativada** (card Docas, no topo da tela). Desativada, ela não gera alertas e aparece como `Desativada` na réplica (`argus.docks.enabled`); eventos e permanências continuam gravados. Sem alteração, toda doca é ativa.
+
+## Eventos declarados e filtros de tópico
+
+**Câmeras → Eventos → Consultar câmera** chama `GetEventInstances` em `/vapix/services` (HTTPS com a validação TLS da câmera e credencial Digest ou Basic). A resposta original é gravada sempre que muda; consultas sem mudança só atualizam a data de confirmação. A tela lista cada tópico com o nome amigável, a expressão de filtro, se tem estado e os itens Source/Key/Data declarados.
+
+Falhas aparecem separadas: rede, certificado, autenticação, API não suportada e resposta inválida. A última descoberta gravada continua valendo.
+
+Filtros da coleta (`eventtopic`):
+
+- A câmera espera os prefixos `onvif:` e `axis:`. `tns1:` e `tnsaxis:` (usados nas mensagens e declarações) são convertidos automaticamente; outros prefixos são recusados.
+- `//.` no fim inclui o tópico e os subtópicos. Sem ele, entra só o tópico exato.
+- Na **Nova coleta**, os filtros podem ser escolhidos da lista declarada. Na revisão, cada filtro é conferido com a última descoberta. Para iniciar mesmo com filtro sem correspondência, ou sem nenhuma descoberta, é preciso confirmar o aviso. Sintaxe inválida impede o início.
+
+## Certificado HTTPS
+
+O teste de conexão (tela **Câmeras** → **Testar**, ou `camera test` na CLI) roda RTSP e HTTPS/VAPIX com etapas separadas. No HTTPS: rede, certificado, autenticação (Digest, ou Basic quando o certificado apresentado for validado, mesmo com "ignorar validação" marcado: o AXIS OS recente oferece só Basic no HTTPS; com certificado não validado, Basic só com `Capture:AllowBasicAuthentication`) e API (`basicdeviceinfo.cgi` e `apidiscovery.cgi`).
+
+A validação é sempre ativa. Câmeras Axis costumam vir com certificado autoassinado, que é rejeitado até ser cadastrado:
+
+1. **Testar** mostra o certificado apresentado (titular, emissor, validade, IPs/nomes e SHA-256) e os motivos da rejeição.
+2. Confira a impressão SHA-256 com a da câmera (página *System → Security → Certificates* da câmera) e use **Usar este certificado**.
+
+Opções por câmera (**Certificado**, ou `PUT /api/cameras/{id}/tls`):
+
+| Opção | Efeito |
+|---|---|
+| Certificado da própria câmera | Aceito exatamente esse certificado, mesmo que o IP não conste nele |
+| Certificado da autoridade (CA) | Aceita certificados emitidos por ela, desde que o nome/IP confira |
+| Ignorar validação | Só para diagnóstico; aparece como "Validação ignorada" no cadastro e "Ignorado" no teste, com os erros que seriam apontados |
+
+PEM com chave privada é recusado. Nada disso altera a validação de outras câmeras.
+
+## Exportação
+
+Na tela **Eventos**, botão **Exportar**: usa os filtros aplicados, sem paginação, e mostra as quantidades antes do download.
+
+| Formato | Conteúdo |
+|---|---|
+| JSONL | Um evento por linha: UtcTime, tópico e operação originais ao lado dos interpretados; itens Source/Key/Data na ordem recebida, nomes repetidos preservados |
+| CSV | UTF-8 com BOM, separador `;`, horários em UTC e em Brasília. Valores iniciados por `= + - @` recebem `'` na frente para não virarem fórmula (o valor exato fica no JSONL); itens em JSON |
+| ZIP | `messages/<id>.xml` com os bytes exatamente como recebidos + `manifest.json` (SHA-256, origem, sessão, status de parsing, eventos na mensagem) |
+
+- A quantidade é fixada no início (cabeçalho `X-Export-Records`); o que a coleta gravar durante o download fica de fora.
+- No ZIP, filtro de cenário/tópico/operação/horário da câmera seleciona as mensagens com ao menos um evento correspondente, cada uma inteira. Sem esses filtros, entram todas as mensagens da sessão/câmera/período, inclusive as não interpretadas.
+- Arquivos exportados são cópias: a retenção não os apaga.
+
+## Permanência por doca
+
+**Permanências** calcula quanto tempo cada doca ficou ocupada, a partir da contagem de objetos (`total`) dos cenários vinculados em **Docas**, sem depender dos alertas de tempo da câmera. Nada é gravado: o cálculo é feito na consulta.
+
+- A doca está ocupada quando qualquer cenário vinculado a ela conta ao menos um objeto.
+- Quedas a zero de até a **tolerância** (padrão 30 s, o mesmo tempo da regra Verde) não encerram a permanência: absorvem perdas de detecção do veículo parado, que nas coletas chegaram a 29 s, e fazem a saída coincidir com o disparo do Verde. Ocupações menores que a **duração mínima** (padrão 60 s) são descartadas e contadas no resumo. Os dois valores podem ser alterados na tela a cada cálculo.
+- A **faixa** (Amarelo, Laranja, Vermelho, Roxo) sai da duração calculada.
+- Situação: *encerrada* (esvaziou), *em andamento* (ocupada no último dado; duração mínima conhecida) ou *dados interrompidos* (mais de 120 s sem eventos dos cenários; fim real desconhecido). *Início incerto*: começou na primeira leitura do período ou após interrupção.
+- Os eventos `Initialized` não entram: repetem o estado com o horário da última mudança, que pode ser de dias antes.
+- O período usa o horário de recebimento (até 31 dias); os horários das permanências são os da câmera.
+
+## Réplica no Supabase
+
+O SQLite local continua sendo o banco principal; a réplica copia os dados para o Postgres do Supabase em segundo plano. Sem internet, os dados ficam pendentes e são enviados quando a conexão volta, sem duplicar.
+
+1. No Supabase: **Connect → Session pooler**, copie a URI e troque `[YOUR-PASSWORD]` pela senha do banco. O pooler funciona em IPv4; a conexão direta (`db.<projeto>.supabase.co`) exige IPv6.
+2. Na tela **Supabase**: cole a connection string, salve e clique em **Testar e criar estrutura**. As tabelas são criadas no esquema `argus`.
+3. Marque **Enviar os dados ao Supabase** e salve.
+
+- A connection string é gravada cifrada (DPAPI) e nunca é devolvida, exibida ou registrada em log.
+- Fora de localhost a conexão exige TLS com certificado validado. Se o teste acusar certificado, baixe o certificado do projeto (Database → Settings → SSL Configuration) e cole em **Certificado raiz**.
+- O esquema `argus` não é exposto pela API REST do Supabase e tem RLS ligado sem políticas: só o usuário do banco lê e grava.
+- Tabelas: `collectors`, `cameras`, `dock_mappings`, `capture_sessions`, `metadata_events` (itens em `items` jsonb), `dock_stays`, `dock_notifications`. Todas as chaves incluem `collector_id`, que identifica a instalação.
+- Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar).
+- Não são enviados: mensagens brutas (XML), credenciais, certificados e configurações de e-mail. A retenção local não apaga dados no Supabase.
+- Volume: cerca de 1 KB por evento; com a D01 (~100 mil eventos por dia), ~100 MB por dia.
+
+## Alertas por e-mail
+
+**Notificações** configura o envio pelo Azure Communication Services (mesmo padrão dos serviços R&M): remetente verificado e connection string (`endpoint=https://…;accesskey=…`). A connection string é gravada cifrada (DPAPI), nunca é devolvida pela API, exibida ou registrada em log. O botão **Testar** envia um e-mail com a configuração gravada.
+
+- O serviço verifica as docas a cada 15 s com o mesmo cálculo de **Permanências** (vínculos, tolerância e duração mínima) e envia um e-mail ao entrar em Amarelo, Laranja, Vermelho e Roxo, e outro quando a doca é liberada, com a duração e a faixa máxima.
+- A troca acontece em início + limite da faixa, nunca antes da duração mínima (com os padrões, o Amarelo sai 60 s após a chegada). A liberação sai quando a doca fica vazia por mais que a tolerância.
+- Cada troca gera no máximo um e-mail, inclusive após reinício. Só trocas posteriores à ativação geram e-mail. Com dados parados há mais de 120 s, a faixa não avança e não há alerta de liberação.
+- Destinatários por doca; docas sem lista própria usam a lista geral. Sem nenhum, o alerta fica no histórico como "sem destinatários".
+- Falhas de envio são tentadas de novo até 5 vezes (30 s, 1 min, 2 min…). O histórico mostra cada alerta e a situação do envio.
+
+## API local
+
+Com o serviço rodando: Swagger em `http://127.0.0.1:5080/swagger`. Respostas no envelope `ApiResponse` (`success`, `message`, `data`, `count`, `traceId`), datas em UTC (ISO 8601), enums como texto.
+
+| Recurso | Endpoints |
+|---|---|
+| Diagnóstico (anônimo) | `GET /api/diagnostics/health`, `GET /api/diagnostics/storage` |
+| Câmeras | `GET/POST /api/cameras`, `GET /api/cameras/{id}`, `PUT /api/cameras/{id}/credential`, `POST /api/cameras/{id}/test`, `PUT /api/cameras/{id}/tls`, `POST /api/cameras/{id}/event-declarations/discover`, `GET /api/cameras/{id}/event-declarations`, `GET /api/cameras/{id}/event-declarations/{snapshotId}/raw`, `POST /api/cameras/{id}/event-topics/check`, `GET /api/cameras/{id}/scenarios` |
+| Docas | `GET/POST /api/dock-mappings`, `POST /api/dock-mappings/{id}/end`, `DELETE /api/dock-mappings/{id}`, `GET /api/docks`, `PUT /api/docks/{codigo}/enabled` |
+| Supabase | `GET/PUT /api/replication`, `POST /api/replication/test` (cria a estrutura), `POST /api/replication/run` (envia agora) |
+| Notificações | `GET/PUT /api/notifications/channel`, `POST /api/notifications/test`, `GET/POST /api/notifications/recipients`, `DELETE /api/notifications/recipients/{id}`, `GET /api/notifications` (histórico) |
+| Permanências | `GET /api/dock-stays`, `GET /api/dock-stays/export/csv` (câmera, doca, `from`, `to`, `gapToleranceSeconds`, `minimumDurationSeconds`) |
+| Sessões | `GET/POST /api/sessions`, `GET /api/sessions/{id}`, `POST /api/sessions/{id}/stop`, `GET /api/sessions/{id}/segments`, `GET /api/sessions/{id}/incidents`, `GET /api/sessions/{id}/retention-preview`, `PUT /api/sessions/{id}/retention` |
+| Eventos | `GET /api/events` (sessão, câmera, cenário, tópico, operação, período por recebimento ou horário da câmera, paginado), `GET /api/events/raw/{rawMessageId}` (original byte a byte), `GET /api/events/export/summary`, `GET /api/events/export/{jsonl\|csv\|raw-zip}` |
+| Importação | `POST /api/imports/xml`, `POST /api/imports/configuration` (multipart, campo `file`) |
+
+A senha da câmera só entra por `PUT .../credential`; nunca é devolvida nem logada (o log de requisições não registra corpo). `GET /api/sessions/{id}` separa conexão ativa (`live.connected`, `live.lastVerifiedAtUtc`) de recepção recente (`live.lastDocumentAtUtc`).
+
+## Linha de comando (no servidor Windows)
+
+O mesmo executável administra cadastros e sessões; o serviço em execução aplica início/encerramento em até 2 s.
+
+```powershell
+cd C:\Services\ArgusMetadataCollector
+.\ArgusMetadataCollector.exe camera add --name "Doca P3285" --host 172.16.0.222
+.\ArgusMetadataCollector.exe camera credential --name "Doca P3285" --user root      # pede a senha
+.\ArgusMetadataCollector.exe camera test --name "Doca P3285"                        # rede / autenticação / track
+.\ArgusMetadataCollector.exe session start --camera "Doca P3285" --duration 10m --retention-days 30
+.\ArgusMetadataCollector.exe session list
+.\ArgusMetadataCollector.exe session stop --id 1
+.\ArgusMetadataCollector.exe import xml .\eventsAxis2.xml
+```
+
+Opções de `session start`: `--duration 15m|2h|1d`, `--until "2026-12-11 18:00"` (America/Sao_Paulo se sem fuso) ou `--continuous`; `--retention-days N` ou `--no-retention`; `--analytics` (adiciona `analytics=polygon`); `--topic <expressão>` (repetível, vai no parâmetro `eventtopic`); `--include-xinternal`.
+
+Sem `--topic`, a câmera envia **todos** os eventos; mensagens contendo apenas `xinternal_data` são descartadas e contadas como "excluídas", a menos que `--include-xinternal` seja usado.
+
+### Validação pendente na câmera real
+
+1. `camera test` deve mostrar Rede/Autenticação/Track OK.
+2. Coleta de 10 minutos (`--duration 10m`) comparando tipos de evento com o Metadata Monitor.
+3. Sintaxe do `eventtopic` e o perfil `--analytics` (presença de `tt:Frame`) — não confirmados.
+
+## Publicar e instalar como Windows Service
+
+Na máquina de build (requer Bun ou Node para a interface):
+
+```powershell
+cd src/argus-collector-web; bun install; bun run build; cd ../..
+dotnet publish src/ArgusMetadataCollector -c Release -r win-x64 --self-contained true -p:EnableWindowsTargeting=true -o publish/win-x64
+```
+
+O build da interface vai para `src/ArgusMetadataCollector/wwwroot` e entra no `publish/`. Sem esse passo o serviço funciona normalmente, só sem interface.
+
+Copie a pasta `publish/win-x64/` (ou extraia o ZIP) para o servidor Windows alvo (ex.: `C:\Services\ArgusMetadataCollector`). O pacote é self-contained: não precisa de .NET nem de SQLite instalados.
+Depois, **abra o PowerShell como Administrador** e:
+
+```powershell
+cd C:\Services\ArgusMetadataCollector\scripts
+.\install-service.ps1
+```
+
+Para conta de domínio:
+
+```powershell
+.\install-service.ps1 -ServiceAccount 'MYDOMAIN\svc_ArgusMetadataCollector'
+```
+
+O script pedirá a senha. Por padrão, o serviço é instalado como **Automatic
+(Delayed Start)** com recuperação automática (3 reinícios escalonados).
+
+Inicie manualmente após validar o `appsettings.json`:
+
+```powershell
+Start-Service ArgusMetadataCollector
+Get-Content logs\ArgusMetadataCollector-Main-*.log -Wait -Tail 50
+```
+
+## Desinstalar
+
+```powershell
+cd C:\Services\ArgusMetadataCollector\scripts
+.\uninstall-service.ps1
+```
+
+## Logs
+
+- `logs/ArgusMetadataCollector-Main-<data>.log` — log principal (conexões, sessões, incidentes).
+- Event Viewer → Windows Logs → Application, source `ArgusMetadataCollector` — apenas avisos e erros.
+
+Arquivos antigos são removidos automaticamente após 30 dias.
+
+---
+
+© 2026 R&M Tecnologia

@@ -1,0 +1,85 @@
+import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
+import type {
+  Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, ReplicationStatus, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
+} from "@/lib/types";
+
+const data = async <T,>(p: Promise<{ data: T | null }>) => (await p).data as T;
+
+/** Chamadas à API local do coletor. */
+export const collectorApi = {
+  health: () => data(apiGet<Health>("/api/diagnostics/health")),
+  storage: () => data(apiGet<Storage>("/api/diagnostics/storage")),
+
+  cameras: () => data(apiGet<Camera[]>("/api/cameras")),
+  createCamera: (body: { name: string; host: string; rtspPort: number; httpsPort: number }) =>
+    data(apiSend<Camera>("POST", "/api/cameras", body)),
+  setCredential: (id: number, body: { userName: string; password: string }) =>
+    data(apiSend<Camera>("PUT", `/api/cameras/${id}/credential`, body)),
+  configureTls: (id: number, body: { trustedCertificatePem: string | null; removeTrustedCertificate: boolean; ignoreCertificateValidation: boolean }) =>
+    data(apiSend<Camera>("PUT", `/api/cameras/${id}/tls`, body)),
+  discoverEvents: (id: number) => data(apiSend<EventDiscoveryResult>("POST", `/api/cameras/${id}/event-declarations/discover`)),
+  eventDeclarations: (id: number) =>
+    apiGet<EventDeclarationSet>(`/api/cameras/${id}/event-declarations`).then((r) => r.data ?? null).catch((e) => {
+      if (e instanceof ApiError && e.status === 404) return null;
+      throw e;
+    }),
+  eventDeclarationsRawUrl: (id: number, snapshotId: number) => buildUrl(`/api/cameras/${id}/event-declarations/${snapshotId}/raw`),
+  checkTopics: (id: number, filters: string[]) => data(apiSend<TopicFilterCheck>("POST", `/api/cameras/${id}/event-topics/check`, { filters })),
+  dockMappings: (cameraId?: number) => data(apiGet<DockMapping[]>("/api/dock-mappings", { cameraId })),
+  cameraScenarios: (cameraId: number) => data(apiGet<KnownScenario[]>(`/api/cameras/${cameraId}/scenarios`)),
+  createDockMapping: (body: { cameraId: number; scenarioKey: string; dockCode: string; validFrom?: string; validTo?: string }) =>
+    data(apiSend<DockMapping>("POST", "/api/dock-mappings", body)),
+  endDockMapping: (id: number, validTo?: string) => data(apiSend<DockMapping>("POST", `/api/dock-mappings/${id}/end`, { validTo })),
+  docks: () => data(apiGet<DockInfo[]>("/api/docks")),
+  setDockEnabled: (dockCode: string, enabled: boolean) => data(apiSend<DockInfo>("PUT", `/api/docks/${encodeURIComponent(dockCode)}/enabled`, { enabled })),
+  deleteDockMapping: (id: number) => data(apiSend<{ id: number }>("DELETE", `/api/dock-mappings/${id}`)),
+  dockStays: (filters: DockStayFilters) => data(apiGet<DockStayReport>("/api/dock-stays", filters)),
+  dockStaysCsvUrl: (filters: DockStayFilters) => buildUrl("/api/dock-stays/export/csv", filters),
+  notificationChannel: () => data(apiGet<NotificationChannel>("/api/notifications/channel")),
+  updateNotificationChannel: (body: { enabled: boolean; senderAddress: string; connectionString?: string; removeConnectionString?: boolean }) =>
+    data(apiSend<NotificationChannel>("PUT", "/api/notifications/channel", body)),
+  sendTestEmail: (to: string) => data(apiSend<{ messageId: string | null }>("POST", "/api/notifications/test", { to })),
+  notificationRecipients: () => data(apiGet<NotificationRecipient[]>("/api/notifications/recipients")),
+  addNotificationRecipient: (body: { dockCode?: string; address: string }) => data(apiSend<NotificationRecipient>("POST", "/api/notifications/recipients", body)),
+  deleteNotificationRecipient: (id: number) => data(apiSend<{ id: number }>("DELETE", `/api/notifications/recipients/${id}`)),
+  notifications: () => data(apiGet<DockNotification[]>("/api/notifications", { limit: 200 })),
+  replication: () => data(apiGet<ReplicationStatus>("/api/replication")),
+  updateReplication: (body: { enabled: boolean; connectionString?: string; rootCertificatePem?: string; removeConnectionString?: boolean }) =>
+    data(apiSend<ReplicationStatus>("PUT", "/api/replication", body)),
+  testReplication: () => apiSend<{ success: boolean; message: string; serverVersion: string | null }>("POST", "/api/replication/test"),
+  runReplication: () => apiSend<ReplicationStatus>("POST", "/api/replication/run"),
+  testCamera: (id: number) => data(apiSend<CameraTest>("POST", `/api/cameras/${id}/test`)),
+
+  sessions: () => data(apiGet<Session[]>("/api/sessions")),
+  session: (id: number) => data(apiGet<Session>(`/api/sessions/${id}`)),
+  startSession: (body: StartSessionRequest) => data(apiSend<Session>("POST", "/api/sessions", body)),
+  stopSession: (id: number) => data(apiSend<Session>("POST", `/api/sessions/${id}/stop`)),
+  segments: (id: number) => data(apiGet<Segment[]>(`/api/sessions/${id}/segments`)),
+  incidents: (id: number) => data(apiGet<Incident[]>(`/api/sessions/${id}/incidents`)),
+  retentionPreview: (id: number, retentionDays: number | null) =>
+    data(apiGet<RetentionPreview>(`/api/sessions/${id}/retention-preview`,
+      retentionDays === null ? { noAutomaticDeletion: true } : { retentionDays })),
+  changeRetention: (id: number, retentionDays: number | null, confirmedAffectedMessages?: number) =>
+    data(apiSend<RetentionPreview>("PUT", `/api/sessions/${id}/retention`, {
+      retentionDays: retentionDays ?? undefined,
+      noAutomaticDeletion: retentionDays === null,
+      confirmedAffectedMessages,
+    })),
+
+  events: (filters: EventFilters) => data(apiGet<Page<MetadataEvent>>("/api/events", filters)),
+  rawUrl: (rawMessageId: number) => buildUrl(`/api/events/raw/${rawMessageId}`),
+  exportSummary: (filters: EventFilters) => data(apiGet<ExportSummary>("/api/events/export/summary", filters)),
+  exportUrl: (format: ExportFormat, filters: EventFilters) => buildUrl(`/api/events/export/${format}`, filters),
+
+  importXml: (file: File, cameraId?: number) => data(apiUpload<XmlImport>("/api/imports/xml", form(file, cameraId))),
+  importConfiguration: (file: File, cameraId?: number) =>
+    data(apiUpload<ConfigurationImport>("/api/imports/configuration", form(file, cameraId))),
+};
+
+const form = (file: File, cameraId?: number) => {
+  const f = new FormData();
+  f.append("file", file);
+  if (cameraId) f.append("cameraId", String(cameraId));
+  return f;
+};

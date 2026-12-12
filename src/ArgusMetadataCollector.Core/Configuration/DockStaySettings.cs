@@ -1,0 +1,50 @@
+namespace RMTecnologia.ArgusMetadataCollector.Core.Configuration;
+
+/// <summary>Cálculo de permanência por doca (seção "DockStays" do appsettings.json).</summary>
+/// <remarks>
+/// A permanência é calculada pelo coletor a partir da contagem de objetos dos cenários vinculados à doca,
+/// sem depender das regras de tempo configuradas na câmera. Os parâmetros usados acompanham cada resultado.
+/// </remarks>
+public class DockStaySettings
+{
+    /// <summary>Queda máxima da contagem a zero, em segundos, que não encerra a permanência. Padrão: 30, o mesmo tempo da regra Verde da câmera.</summary>
+    /// <remarks>Absorve perdas momentâneas de detecção do veículo parado. Valores altos juntam trocas rápidas de veículo.</remarks>
+    public int GapToleranceSeconds { get; set; } = 30;
+
+    /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
+    /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
+    public int MinimumDurationSeconds { get; set; } = 60;
+
+    /// <summary>Silêncio máximo, em segundos, entre eventos dos cenários da doca. Padrão: 120.</summary>
+    /// <remarks>
+    /// O resumo por minuto (EventInterval) chega a cada 60 s; acima deste limite os dados são tratados como interrompidos
+    /// e a permanência em andamento é encerrada como "interrompida", sem supor o que aconteceu no intervalo.
+    /// </remarks>
+    public int MaxSilenceSeconds { get; set; } = 120;
+
+    /// <summary>Item de dados com a quantidade de objetos na área. Padrão: "total".</summary>
+    public string CountItemName { get; set; } = "total";
+
+    /// <summary>Faixas de duração. A faixa da permanência é a maior cujo início foi atingido. Vazio = <see cref="DefaultLevels"/>.</summary>
+    /// <remarks>Sem valor padrão na propriedade: o binder acrescentaria as faixas do appsettings.json às padrão.</remarks>
+    public DockStayLevel[] Levels { get; set; } = Array.Empty<DockStayLevel>();
+
+    /// <summary>Amarelo ≥ 30 s, Laranja ≥ 2460 s, Vermelho ≥ 3360 s, Roxo ≥ 4260 s.</summary>
+    public static IReadOnlyList<DockStayLevel> DefaultLevels { get; } = new DockStayLevel[]
+    {
+        new() { Name = "Amarelo", FromSeconds = 30 },
+        new() { Name = "Laranja", FromSeconds = 2460 },
+        new() { Name = "Vermelho", FromSeconds = 3360 },
+        new() { Name = "Roxo", FromSeconds = 4260 }
+    };
+}
+
+/// <summary>Faixa de duração de permanência.</summary>
+public class DockStayLevel
+{
+    /// <summary>Nome exibido (ex.: Amarelo).</summary>
+    public string Name { get; set; } = string.Empty;
+
+    /// <summary>Duração mínima, em segundos, para a faixa.</summary>
+    public int FromSeconds { get; set; }
+}
