@@ -4,11 +4,13 @@ Responsável: Ronaldo Moscoso (R&M Tecnologia). Interação sempre em PT-BR.
 
 ## O que é
 
-Monitoramento de docas de caminhão com câmeras Axis (Object Analytics):
+Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Object Analytics):
 
 1. **Coletor (.NET 8, serviço Windows)**: lê eventos ONVIF em XML pelo RTSP, grava em SQLite, calcula
    as permanências e replica para o Supabase. Tem API local, interface React e exportação.
-2. **Supabase (projeto "Docas")**: réplica e indicadores.
+   A partir da 1.0.15: analíticos por regra (tela **Analíticos**) e contagem de pessoas escrita no vídeo das câmeras
+   (tela **Overlay**).
+2. **Supabase (projeto "Docas")**: réplica, indicadores, separação por cliente e site, contagem de pessoas.
 3. **Painel Lovable "Dockside Yard Radar"**: lê só as views e as RPCs do Supabase.
 
 > **Repositório:** https://github.com/ronaldomoscosorm/ArgusAnalyticsDocas (**público**, branch `main`).
@@ -20,9 +22,16 @@ Monitoramento de docas de caminhão com câmeras Axis (Object Analytics):
 
 ## Ambiente
 
-- **Coletor instalado:** Windows DESKTOP-MB82VKE, versão 1.0.9, instalação nova.
-  - Existe uma 1.0.10 com ativar/desativar doca no coletor, mas ela **não é usada**.
-    A decisão foi fazer isso só no frontend.
+- **Versão atual do coletor: 1.0.15** (tag `v1.0.15`, commit `b745bf6`).
+  - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-1.0.15-atualizacao.zip` (só programas e
+    interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-1.0.15-win-x64.zip` (instalação completa).
+  - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. A 1.0.15 traz
+    migrações do banco local (`PeopleOverlay`, `OverlayManualReset`).
+  - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
+- **Instalações:**
+  - Teste: Windows DESKTOP-MB82VKE, **1.0.9**, docas (D01).
+  - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
+    não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
 - **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
 - **Supabase Docas:**
   - ref `hzewajffirtjmoanyfiy`, região us-west-2, plano Pro.
@@ -34,6 +43,35 @@ Monitoramento de docas de caminhão com câmeras Axis (Object Analytics):
   - O painel abre sem login, com a chave anon (decisão aceita pelo usuário).
   - O projeto tem uma pasta `drizzle/migrations` própria que não é o banco Docas.
     Não crie migração lá para coisas do coletor.
+
+## Clientes, sites e contagem de pessoas (Supabase Docas)
+
+Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 12/12/2026:
+
+| Script | O que faz | Situação |
+|---|---|---|
+| `separacao-clientes-sites.sql` | Esquema `org`: cliente → site → coletor. RLS por site. Visitante vê só o site `public_panel`. Views `v_sites`, `v_site_collectors` e RPCs `*_site` | **Aplicado** |
+| `contagem-pessoas.sql` | Esquema `people`: linhas de contagem (IN/OUT), passagens processadas por pg_cron a cada minuto. Views `v_people_today` e `v_people_hourly`, só com login | **Aplicado** |
+| `acesso-coletor-restrito.sql` | Usuário de banco por coletor, que só grava os próprios dados (coletor 1.0.12+) | Não confirmado |
+| `permissoes-docas-site.sql` | `v_my_sites` (quem pode editar) e `set_dock_enabled` (ativar/desativar doca por site) | **Não aplicado**; testado em Postgres local |
+
+- **Não rode de novo** `lovable-supabase-anon.sql` nem o SQL de `lovable-supabase.md`: eles devolvem o acesso a todos os clientes.
+- O mesmo código de doca (D01) pode existir em sites diferentes: a doca é identificada por `collector_id + dock_code`.
+- O site criado pelo script de separação tem nomes provisórios (`CLIENTE-DOCAS` / `SITE-DOCAS`).
+- `acesso-coletor-restrito.sql` recusa um coletor que já replica para o Supabase. Para ele, é preciso ligar o usuário
+  ao `collector_id` à mão em `org.collector_logins`.
+- Coletor reinstalado com banco novo muda o `collector_id`: é preciso atribuí-lo de novo ao site.
+
+## Overlay de contagem de pessoas (coletor 1.0.15)
+
+- Escreve entradas, saídas e total no vídeo das câmeras. Usa só o banco local, sem internet nem Supabase. Vem **desligado**.
+- As regras de cruzamento de linha que contam entrada e saída são escolhidas por câmera (o nome só sugere o sentido).
+  Uma câmera pode mostrar o **resumo do site**.
+- O usuário da câmera precisa do perfil **Operador**. Usa os slots de texto dinâmico `#D1` a `#D6` e não sobrescreve
+  textos que não criou.
+- A contagem recomeça no horário configurado (padrão 00:00 de Brasília). **Zerar agora** zera todas as câmeras.
+- Sem coleta por mais de 30 s: `SEM DADOS`. Configuração em `Overlay:*` no `appsettings.json`.
+- Testado só com câmera simulada: **câmera real não validada**.
 
 ## Regras de negócio
 
@@ -52,7 +90,8 @@ Monitoramento de docas de caminhão com câmeras Axis (Object Analytics):
   - Tolerância de queda (`GapToleranceSeconds`): 30 s.
   - Duração mínima: 60 s.
   - Silêncio máximo: 120 s.
-- `ScenarioANY` não pode ser vinculado a uma doca.
+- `ScenarioANY` não pode ser vinculado a uma doca. Desde a 1.0.12, regra de contagem (CrosslineCounting) também não:
+  o total é acumulado e não indica doca ocupada.
 - **E-mails de alerta** (Azure Communication Services): implementados e **DESLIGADOS** por decisão do usuário.
   Não ative sem pedido explícito.
 - **Retenção no Supabase:** manter tudo (decisão do usuário). Acompanhar o volume.
@@ -83,29 +122,39 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 12/12/2026)
 
-**Painel e Supabase**
-1. Publicar o Lovable (Publish → Update) e conferir `/indicadores`: impressão/PDF, celular, filtros de período.
-2. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
-3. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas, o IP da câmera e que o painel aceita
-   gravação anônima em `dock_settings`.
+**Coletor 1.0.15**
+1. Atualizar o DESKTOP-MB82VKE (teste) de 1.0.9 para 1.0.15 e conferir que a interface, a réplica e as migrações
+   do banco local funcionam. Só depois atualizar o cliente.
+2. Cliente com contagem de pessoas (1.0.9 → 1.0.15): cadastrar cliente e site em `org`, ligar o coletor ao site,
+   cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
+3. Validar o overlay numa câmera real (perfil Operador, slots `#D1` a `#D6`).
+4. Avaliar o acesso restrito para o coletor do cliente: hoje ele provavelmente usa o usuário administrador do banco.
 
-**Coletor e câmera (Windows DESKTOP-MB82VKE)**
-4. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
-5. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
-6. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
-7. Quedas de detecção do Object Analytics:
-   - o que revisar: área, filtros, classe `vehicle`, cenário `occupancyInArea`;
-   - sensor da porta da doca na entrada digital da câmera.
-8. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
-9. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
+**Painel e Supabase**
+5. Lovable fase 1 (`docs/lovable-fase1-sites.md`): enviada; conferir o resultado e se o painel sem login ficou idêntico.
+6. Aplicar `permissoes-docas-site.sql` e cumprir os pré-requisitos de `docs/lovable-fase2-login.md` antes da fase 2.
+7. Publicar o Lovable (Publish → Update) e conferir `/indicadores`: impressão/PDF, celular, filtros de período.
+8. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
+9. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas e o IP da câmera de teste.
+
+**Coletor e câmera de teste (DESKTOP-MB82VKE)**
+10. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
+11. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
+12. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
+13. Quedas de detecção do Object Analytics:
+    - o que revisar: área, filtros, classe `vehicle`, cenário `occupancyInArea`;
+    - sensor da porta da doca na entrada digital da câmera.
+14. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
+15. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
 
 **Ambiente**
-10. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
+16. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
 
 **Concluído**
 - Indicadores de eficiência aplicados no Supabase, com o relatório semanal agendado. Página `/indicadores` criada no Lovable.
 - Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
-- Código no GitHub (`ArgusAnalyticsDocas`), com o Mac e a nuvem sincronizados na `main`.
+- Separação por cliente e site e contagem de pessoas aplicadas no Supabase Docas.
+- Coletor 1.0.15 na `main` (tag `v1.0.15`), com o Mac e a nuvem sincronizados.
 
 ## Cuidados
 
