@@ -203,6 +203,22 @@ public class DockStayRequest
     public int? MinimumDurationSeconds { get; set; }
 }
 
+/// <summary>Filtro do relatório de analíticos.</summary>
+public class AnalyticsRequest
+{
+    /// <summary>Câmera; vazio = todas.</summary>
+    public int? CameraId { get; set; }
+
+    /// <summary>Início do período (recebimento). Vazio = 24 h antes do fim.</summary>
+    public string? From { get; set; }
+
+    /// <summary>Fim do período (recebimento). Vazio = agora.</summary>
+    public string? To { get; set; }
+
+    /// <summary>Inclui tópicos que não são de analíticos (E/S, rede, armazenamento).</summary>
+    public bool IncludeSystemEvents { get; set; }
+}
+
 /// <summary>Atualização da configuração de envio dos alertas.</summary>
 public class UpdateNotificationChannelRequest
 {

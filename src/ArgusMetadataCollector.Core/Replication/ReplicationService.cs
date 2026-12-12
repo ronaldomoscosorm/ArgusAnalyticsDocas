@@ -101,10 +101,12 @@ public class ReplicationService : IReplicationService
             await using var dataSource = PostgresTarget.CreateDataSource(connectionString, target.RootCertificatePem, _settings.CommandTimeoutSeconds);
             var writer = new ReplicaWriter(dataSource, target.CollectorId);
             var version = await writer.ServerVersionAsync(cancellationToken);
-            await writer.EnsureSchemaAsync(cancellationToken);
+            var restricted = await writer.EnsureSchemaAsync(cancellationToken);
             _logger.LogInformation("Teste da réplica em {Target}: Postgres {Version}, estrutura argus v{Schema} conferida",
                 target.DisplayTarget, version, ReplicaSchema.Version);
-            return new ReplicationTestResult(true, $"Conectado ao Postgres {version}; estrutura do esquema argus criada/conferida.", version);
+            return new ReplicationTestResult(true, restricted
+                ? $"Conectado ao Postgres {version} com acesso restrito a este coletor."
+                : $"Conectado ao Postgres {version}; estrutura do esquema argus criada/conferida.", version);
         }
         catch (Exception ex) when (IsRemoteFailure(ex))
         {
@@ -238,6 +240,9 @@ public class ReplicationService : IReplicationService
         var message = root switch
         {
             PostgresException { SqlState: "28P01" } => "Usuário ou senha do banco recusados.",
+            PostgresException { SqlState: PostgresErrorCodes.RaiseException } pg => pg.MessageText,
+            PostgresException { SqlState: PostgresErrorCodes.InsufficientPrivilege or PostgresErrorCodes.UndefinedFunction } pg =>
+                $"O usuário do banco não tem a permissão necessária. Confira o acesso restrito no Supabase. ({pg.SqlState}: {pg.MessageText})",
             PostgresException pg => $"{pg.SqlState}: {pg.MessageText}",
             System.Security.Authentication.AuthenticationException => "Certificado do servidor não validado. Baixe o certificado do projeto no Supabase (Database → SSL) e cole em Certificado raiz.",
             System.Net.Sockets.SocketException s => $"Servidor inacessível ({s.SocketErrorCode}). Verifique a internet e use o endereço do Session pooler (IPv4).",

@@ -135,6 +135,57 @@ public class ReplicationTests
         Assert.Equal(9, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
     }
 
+    /// <summary>Com acesso restrito (docs/acesso-coletor-restrito.sql): defina ARGUS_TEST_PG_RESTRICTED. O banco deve ter dados de outro coletor.</summary>
+    [Fact]
+    public async Task Restricted_access_replicates_only_its_own_collector()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG_RESTRICTED");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using var db = await TestDatabase.CreateAsync();
+        await using var scope = db.Scope();
+        var sp = scope.ServiceProvider;
+        var t0 = DateTime.UtcNow.AddMinutes(-30);
+        var cameraId = (await sp.GetRequiredService<ICameraService>().CreateAsync("Portaria", "127.0.0.1", 554, 443)).Id;
+        await sp.GetRequiredService<IDockMappingService>().CreateAsync(cameraId, "1", "D01", t0.AddHours(-1), null);
+        var ctx = sp.GetRequiredService<CollectorDbContext>();
+        AddEvents(ctx, cameraId, t0, 0, 1500);
+        ctx.DockNotifications.Add(new DockNotification
+        {
+            CameraId = cameraId, DockCode = "D01", StayStartUtc = t0, Level = "Amarelo", TriggeredAtUtc = t0.AddSeconds(60), DurationSeconds = 60,
+            CreatedAtUtc = t0.AddSeconds(61), Status = NotificationStatus.Sent, Attempts = 1
+        });
+        await ctx.SaveChangesAsync();
+
+        var replication = sp.GetRequiredService<IReplicationService>();
+        await replication.UpdateAsync(true, cs, null, false);
+        var test = await replication.TestAsync();
+        Assert.True(test.Success, test.Message);
+        Assert.Contains("acesso restrito", test.Message);
+        for (var cycle = 0; cycle < 2; cycle++)
+        {
+            var run = await replication.RunOnceAsync();
+            Assert.True(run is not null, (await replication.GetStatusAsync()).LastError);
+            Assert.Equal(cycle == 0 ? 1500 : 0, run.Events);
+        }
+
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        async Task<long> Count(string table) => (long)(await new NpgsqlCommand($"select count(*) from argus.{table}", check).ExecuteScalarAsync())!;
+        Assert.Equal(1, await Count("collectors"));
+        Assert.Equal(1500, await Count("metadata_events"));
+        Assert.Equal(1, await Count("dock_stays"));
+        Assert.Equal(1, await Count("docks"));
+
+        await using var other = await TestDatabase.CreateAsync();
+        await using var otherScope = other.Scope();
+        var intruder = otherScope.ServiceProvider.GetRequiredService<IReplicationService>();
+        await intruder.UpdateAsync(true, cs, null, false);
+        var refused = await intruder.TestAsync();
+        Assert.False(refused.Success);
+        Assert.Contains("pertence a outro coletor", refused.Message);
+    }
+
     private static void AddEvents(CollectorDbContext ctx, int cameraId, DateTime t0, int from, int to)
     {
         for (var i = from; i < to; i++)

@@ -267,7 +267,7 @@ export type TopicFilterCheck = { snapshotId: number | null; discoveredAtUtc: str
 
 export type DockMapping = { id: number; cameraId: number; scenarioKey: string; dockCode: string; validFromUtc: string; validToUtc: string | null; active: boolean };
 export type DockInfo = { dockCode: string; enabled: boolean; activeMappings: number; scenarios: string[]; updatedAtUtc: string | null };
-export type KnownScenario = { scenarioKey: string; declaredNames: string[]; eventCount: number; lastSeenUtc: string | null; mappable: boolean; currentDockCode: string | null };
+export type KnownScenario = { scenarioKey: string; declaredNames: string[]; eventCount: number; lastSeenUtc: string | null; mappable: boolean; currentDockCode: string | null; scenarioType: string | null };
 
 export type DockStayEnd = "Closed" | "Open" | "Interrupted";
 export type DockStay = {
@@ -297,4 +297,59 @@ export type DockNotification = {
 export type ReplicationStatus = {
   enabled: boolean; hasConnectionString: boolean; target: string | null; hasRootCertificate: boolean; collectorId: string | null;
   eventsReplicated: number; pendingEvents: number; lastSuccessUtc: string | null; lastAttemptUtc: string | null; lastError: string | null; updatedAtUtc: string | null;
+};
+
+export type AnalyticsRuleKind = "Counting" | "Occupancy" | "State" | "Event";
+
+export type AnalyticsFilters = { cameraId?: number; from?: string; to?: string; includeSystemEvents?: boolean };
+
+/** Regra de analítico; `value` é cruzamentos, pico de ocupação, ativações ou ocorrências, conforme `kind`. */
+export type AnalyticsRule = {
+  id: string;
+  cameraId: number | null;
+  device: number | null;
+  scenarioKey: string | null;
+  name: string | null;
+  scenarioType: string | null;
+  topic: string;
+  kind: AnalyticsRuleKind;
+  direction: "None" | "In" | "Out";
+  events: number;
+  firstEventUtc: string;
+  lastEventUtc: string;
+  value: number;
+  classes: Record<string, number>;
+  counting: { sinceUtc: string; fromIntervals: boolean; withoutEvent: number; unplaced: number; intervalsChecked: number; intervalsDiverging: number } | null;
+  currentOccupancy: number | null;
+  activeSeconds: number | null;
+  activeSinceUtc: string | null;
+  interrupted: number;
+  alerts: number;
+  buckets: { startUtc: string; value: number }[];
+};
+
+export type AnalyticsReport = {
+  fromUtc: string;
+  toUtc: string;
+  bucketHours: number;
+  flow: { entries: number; exits: number; balance: number } | null;
+  rules: AnalyticsRule[];
+};
+
+export type CountingDirection = "None" | "In" | "Out";
+export type OverlayOptions = {
+  enabled: boolean; template: string; position: string; fontSize: number | null; textColor: string; backgroundColor: string; firstSlot: number;
+};
+export type OverlayView = {
+  options: OverlayOptions; state: "Disabled" | "Pending" | "Updated" | "Failed"; text: string | null;
+  lastSuccessUtc: string | null; lastError: string | null; nextAttemptUtc: string | null;
+};
+export type OverlayCounter = { device: number; scenarioKey: string; direction: CountingDirection; count: number; lastCrossingUtc: string | null };
+export type OverlayRule = { device: number; scenarioKey: string; name: string | null; lastSeenUtc: string | null; scenarioType: string | null; countable: boolean; suggestedDirection: CountingDirection };
+export type OverlayCamera = {
+  cameraId: number; name: string; online: boolean; entries: number; exits: number; total: number; counters: OverlayCounter[]; overlay: OverlayView;
+};
+export type OverlayOverview = {
+  enabled: boolean; resetTime: string; periodStartUtc: string; entries: number; exits: number; total: number;
+  cameras: OverlayCamera[]; summaryCameraId: number | null; summary: OverlayView;
 };

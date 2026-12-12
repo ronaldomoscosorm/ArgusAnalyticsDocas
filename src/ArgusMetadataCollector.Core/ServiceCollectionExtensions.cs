@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using RMTecnologia.ArgusMetadataCollector.Core.Analytics;
 using RMTecnologia.ArgusMetadataCollector.Core.Capture;
 using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
@@ -10,6 +11,7 @@ using RMTecnologia.ArgusMetadataCollector.Core.Docks;
 using RMTecnologia.ArgusMetadataCollector.Core.Events;
 using RMTecnologia.ArgusMetadataCollector.Core.Export;
 using RMTecnologia.ArgusMetadataCollector.Core.Notifications;
+using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 using RMTecnologia.ArgusMetadataCollector.Core.Replication;
 using RMTecnologia.ArgusMetadataCollector.Core.Vapix;
 using RMTecnologia.ArgusMetadataCollector.Core.Parsing;
@@ -26,7 +28,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registra banco SQLite, parser, importação, câmeras e sessões de coleta.
-    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c> e <c>DockAlertWorker</c> como hosted services.
+    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c> e <c>OverlayWorker</c> como hosted services.
     /// <c>baseDirectory</c> resolve <see cref="StorageSettings.DatabasePath"/> relativo.
     /// </summary>
     public static IServiceCollection AddCollectorCore(this IServiceCollection services, IConfiguration configuration, string baseDirectory)
@@ -38,6 +40,7 @@ public static class ServiceCollectionExtensions
         services.Configure<DockStaySettings>(configuration.GetSection("DockStays"));
         services.Configure<NotificationSettings>(configuration.GetSection("Notifications"));
         services.Configure<ReplicationSettings>(configuration.GetSection("Replication"));
+        services.Configure<OverlaySettings>(configuration.GetSection("Overlay"));
         services.TryAddSingleton(TimeProvider.System);
 
         var storage = configuration.GetSection("Storage").Get<StorageSettings>() ?? new StorageSettings();
@@ -71,10 +74,15 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEventDiscoveryService, EventDiscoveryService>();
         services.AddScoped<IDockMappingService, DockMappingService>();
         services.AddScoped<IDockStayService, DockStayService>();
+        services.AddScoped<IAnalyticsReportService, AnalyticsReportService>();
         services.TryAddSingleton<IEmailSender, AzureCommunicationEmailSender>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IDockAlertService, DockAlertService>();
         services.AddScoped<IReplicationService, ReplicationService>();
+        services.AddSingleton<PeopleCountingCursor>();
+        services.AddSingleton<OverlayRuntime>();
+        services.AddScoped<IPeopleCountingService, PeopleCountingService>();
+        services.AddScoped<IOverlayService, OverlayService>();
 
         return services;
     }

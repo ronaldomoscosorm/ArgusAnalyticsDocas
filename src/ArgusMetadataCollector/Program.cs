@@ -8,6 +8,7 @@ using RMTecnologia.ArgusMetadataCollector.Core;
 using RMTecnologia.ArgusMetadataCollector.Core.Capture;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Notifications;
+using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 using RMTecnologia.ArgusMetadataCollector.Core.Replication;
 using RMTecnologia.ArgusMetadataCollector.Core.Retention;
 using RMTecnologia.ArgusMetadataCollector.Core.Security;
@@ -46,6 +47,7 @@ try
     builder.Services.AddHostedService<RetentionWorker>();
     builder.Services.AddHostedService<DockAlertWorker>();
     builder.Services.AddHostedService<ReplicationWorker>();
+    builder.Services.AddHostedService<OverlayWorker>();
 
     var app = builder.Build();
     await InitializeDatabaseAsync(app.Services);

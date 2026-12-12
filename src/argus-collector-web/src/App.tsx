@@ -6,9 +6,11 @@ import SessionDetail from "@/pages/SessionDetail";
 import NewSession from "@/pages/NewSession";
 import Cameras from "@/pages/Cameras";
 import CameraEvents from "@/pages/CameraEvents";
+import Analytics from "@/pages/Analytics";
 import Docks from "@/pages/Docks";
 import DockStays from "@/pages/DockStays";
 import Notifications from "@/pages/Notifications";
+import Overlays from "@/pages/Overlays";
 import Replication from "@/pages/Replication";
 import Events from "@/pages/Events";
 import Imports from "@/pages/Imports";
@@ -25,9 +27,11 @@ function App() {
         <Route path="/cameras" element={<Cameras />} />
         <Route path="/cameras/:id/eventos" element={<CameraEvents />} />
         <Route path="/eventos" element={<Events />} />
+        <Route path="/analiticos" element={<Analytics />} />
         <Route path="/docas" element={<Docks />} />
         <Route path="/permanencias" element={<DockStays />} />
         <Route path="/notificacoes" element={<Notifications />} />
+        <Route path="/overlay" element={<Overlays />} />
         <Route path="/supabase" element={<Replication />} />
         <Route path="/importacao" element={<Imports />} />
         <Route path="/diagnostico" element={<Diagnostics />} />

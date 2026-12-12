@@ -31,3 +31,6 @@ secrets.json
 
 # Build da interface (gerado por src/argus-collector-web)
 src/ArgusMetadataCollector/wwwroot/
+
+# Dados de cliente (repositório público)
+/privado/

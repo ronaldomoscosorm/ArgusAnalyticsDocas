@@ -3,6 +3,7 @@ using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
+using RMTecnologia.ArgusMetadataCollector.Core.Analytics;
 using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Export;
@@ -70,12 +71,15 @@ public class DockStayService : IDockStayService
                 .Where(e => e.CameraId == camera.Key && e.ReceivedAtUtc >= query.FromUtc && e.ReceivedAtUtc < query.ToUtc
                     && e.ScenarioKey != null && keys.Contains(e.ScenarioKey)
                     // Initialized repete o estado atual com o horário da última mudança, que pode ser de dias antes.
-                    && e.Operation != PropertyOperation.Initialized)
+                    && e.Operation != PropertyOperation.Initialized
+                    && e.AnalyticsEventType != ScenarioTypes.PassthroughEvent)
                 .Select(e => new
                 {
                     e.ScenarioKey,
                     Time = e.CameraTimeUtc ?? e.ReceivedAtUtc,
                     e.AnalyticsEventType,
+                    ScenarioType = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == ScenarioTypes.ItemName)
+                        .Select(i => i.Value).FirstOrDefault(),
                     Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == parameters.CountItemName)
                         .Select(i => i.Value).FirstOrDefault()
                 })
@@ -87,6 +91,8 @@ public class DockStayService : IDockStayService
                 var ignored = 0;
                 foreach (var e in events)
                 {
+                    if (ScenarioTypes.IsCounting(e.ScenarioType))
+                        continue;
                     if (!string.Equals(resolver.Resolve(camera.Key, e.ScenarioKey, e.Time), dock.Key, StringComparison.OrdinalIgnoreCase))
                         continue;
                     int? count = null;

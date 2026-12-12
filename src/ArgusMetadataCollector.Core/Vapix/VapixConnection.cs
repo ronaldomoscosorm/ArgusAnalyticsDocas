@@ -16,13 +16,14 @@ internal static class VapixConnection
 {
     public static Uri BaseUri(Camera camera) => new UriBuilder(Uri.UriSchemeHttps, camera.Host, camera.HttpsPort).Uri;
 
-    public static HttpClient CreateClient(Camera camera, string? userName, string? password, CaptureSettings settings, CertificateValidator validator)
+    public static HttpClient CreateClient(Camera camera, string? userName, string? password, CaptureSettings settings, CertificateValidator validator,
+        TimeSpan connectionLifetime = default, TimeSpan? timeout = null)
     {
         var baseUri = BaseUri(camera);
         var handler = new SocketsHttpHandler
         {
             ConnectTimeout = TimeSpan.FromSeconds(settings.ConnectTimeoutSeconds),
-            PooledConnectionLifetime = TimeSpan.Zero,
+            PooledConnectionLifetime = connectionLifetime,
             AllowAutoRedirect = false,
             UseCookies = false,
             SslOptions = new SslClientAuthenticationOptions { RemoteCertificateValidationCallback = validator.Validate }
@@ -31,7 +32,7 @@ internal static class VapixConnection
         {
             handler.Credentials = new GuardedCredentials(new NetworkCredential(userName, password), validator, settings.AllowBasicAuthentication);
         }
-        return new HttpClient(handler) { BaseAddress = baseUri, Timeout = TimeSpan.FromSeconds(settings.ResponseTimeoutSeconds) };
+        return new HttpClient(handler) { BaseAddress = baseUri, Timeout = timeout ?? TimeSpan.FromSeconds(settings.ResponseTimeoutSeconds) };
     }
 
     /// <summary>Explica um 401 sem expor a credencial: esquemas oferecidos e causas prováveis.</summary>

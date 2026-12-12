@@ -26,10 +26,26 @@ public sealed class ReplicaWriter
         return (string)(await cmd.ExecuteScalarAsync(cancellationToken))!;
     }
 
-    public async Task EnsureSchemaAsync(CancellationToken cancellationToken)
+    /// <summary>Cria ou atualiza a estrutura; com acesso restrito, só confere a existente e vincula este coletor ao usuário do banco.</summary>
+    /// <returns>Verdadeiro quando o acesso é restrito.</returns>
+    /// <exception cref="ArgumentException">Estrutura mais antiga que a exigida.</exception>
+    public async Task<bool> EnsureSchemaAsync(CancellationToken cancellationToken)
     {
-        await using var cmd = _dataSource.CreateCommand(ReplicaSchema.Sql);
-        await cmd.ExecuteNonQueryAsync(cancellationToken);
+        await using var check = _dataSource.CreateCommand(
+            "select coalesce(not has_schema_privilege(to_regnamespace('argus')::oid, 'CREATE'), false)");
+        if (!(bool)(await check.ExecuteScalarAsync(cancellationToken))!)
+        {
+            await using var create = _dataSource.CreateCommand(ReplicaSchema.Sql);
+            await create.ExecuteNonQueryAsync(cancellationToken);
+            return false;
+        }
+
+        await using var claim = _dataSource.CreateCommand("select argus.claim_collector(@c)");
+        claim.Parameters.Add(new NpgsqlParameter("c", NpgsqlDbType.Uuid) { Value = _collectorId });
+        var version = (int)(await claim.ExecuteScalarAsync(cancellationToken))!;
+        if (version < ReplicaSchema.Version)
+            throw new ArgumentException($"A estrutura do Supabase está na versão {version} e este coletor exige a {ReplicaSchema.Version}. Atualize o script do acesso restrito.");
+        return true;
     }
 
     public Task UpsertCollectorAsync(string machineName, string? appVersion, DateTime nowUtc, CancellationToken cancellationToken) =>
