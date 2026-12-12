@@ -12,7 +12,9 @@ Monitoramento de docas de caminhão com câmeras Axis (Object Analytics):
 3. **Painel Lovable "Dockside Yard Radar"**: lê só as views e as RPCs do Supabase.
 
 > **Repositório:** https://github.com/ronaldomoscosorm/ArgusAnalyticsDocas (**público**, branch `main`).
-> Cópia de trabalho no Mac do usuário: `/Users/ronaldomoscoso/Projects/ArgusAnalytics`.
+> Cópia de trabalho no Mac do usuário: `/Users/ronaldomoscoso/Projects/ArgusAnalytics` (clone do mesmo repositório).
+> O GitHub é a referência entre o Mac e as sessões na nuvem: `git pull` antes de trabalhar, commit e push depois.
+> Sessões na nuvem não conseguem apagar ramos nem usar a API de escrita do GitHub. Esses comandos rodam no Mac.
 > Por ser público: nunca versione senhas, connection strings, chaves, `appsettings` com credencial, bancos SQLite
 > nem dados de cliente. As credenciais do coletor ficam cifradas (DPAPI) no banco local, fora do Git.
 
@@ -79,20 +81,32 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências
+## Pendências (atualizado em 12/12/2026)
 
-1. Publicar o Lovable (Publish → Update) e conferir `/indicadores` na prévia: impressão, celular, filtros.
-2. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
-3. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
-4. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
-5. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
-6. Quedas de detecção do Object Analytics:
+**Painel e Supabase**
+1. Publicar o Lovable (Publish → Update) e conferir `/indicadores`: impressão/PDF, celular, filtros de período.
+2. Página Indicadores: no relatório semanal, os cartões "Caminhões" e "Tempo livre %" ficaram sem a variação
+   contra a semana anterior. Ajuste pequeno no Lovable.
+3. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
+4. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas, o IP da câmera e que o painel aceita
+   gravação anônima em `dock_settings`.
+
+**Coletor e câmera (Windows DESKTOP-MB82VKE)**
+5. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
+6. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
+7. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
+8. Quedas de detecção do Object Analytics:
    - o que revisar: área, filtros, classe `vehicle`, cenário `occupancyInArea`;
    - sensor da porta da doca na entrada digital da câmera.
-7. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
-8. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
-9. Repositório criado (dez/2026). Avaliar torná-lo privado: ele expõe a URL do Supabase Docas, e o painel aceita gravação anônima em `dock_settings`.
-10. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
+9. O coletor não lê `dock_settings`, então desativar uma doca não bloqueia alertas.
+10. Nada disso foi testado: envio real por Azure, perfil Rastreamento (`tt:Frame`), JWT da API, ZIP sem doca.
+
+**Ambiente**
+11. Desligar no Mac "Let cloud sessions run commands here in auto mode" quando não for mais necessário.
+
+**Concluído**
+- Indicadores de eficiência aplicados no Supabase, com o relatório semanal agendado. Página `/indicadores` criada no Lovable.
+- Código no GitHub (`ArgusAnalyticsDocas`), com o Mac e a nuvem sincronizados na `main`.
 
 ## Cuidados
 
