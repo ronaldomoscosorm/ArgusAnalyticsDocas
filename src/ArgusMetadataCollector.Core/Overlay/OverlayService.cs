@@ -24,6 +24,7 @@ public partial class OverlayService : IOverlayService
 
     private readonly CollectorDbContext _db;
     private readonly IPeopleCountingService _counting;
+    private readonly IDockStatusService _docks;
     private readonly ICredentialStore _credentials;
     private readonly ICaptureMonitor _monitor;
     private readonly IEventDiscoveryService _discovery;
@@ -33,11 +34,12 @@ public partial class OverlayService : IOverlayService
     private readonly TimeProvider _time;
     private readonly ILogger<OverlayService> _logger;
 
-    public OverlayService(CollectorDbContext db, IPeopleCountingService counting, ICredentialStore credentials, ICaptureMonitor monitor,
+    public OverlayService(CollectorDbContext db, IPeopleCountingService counting, IDockStatusService docks, ICredentialStore credentials, ICaptureMonitor monitor,
         IEventDiscoveryService discovery, OverlayRuntime runtime, IOptions<OverlaySettings> settings, IOptions<CaptureSettings> capture, TimeProvider time, ILogger<OverlayService> logger)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _counting = counting ?? throw new ArgumentNullException(nameof(counting));
+        _docks = docks ?? throw new ArgumentNullException(nameof(docks));
         _credentials = credentials ?? throw new ArgumentNullException(nameof(credentials));
         _monitor = monitor ?? throw new ArgumentNullException(nameof(monitor));
         _discovery = discovery ?? throw new ArgumentNullException(nameof(discovery));
@@ -68,7 +70,7 @@ public partial class OverlayService : IOverlayService
 
         OverlayView View(CameraOverlay overlay, bool hasRules)
         {
-            var active = config.Enabled && overlay.Enabled && hasRules;
+            var active = config.Enabled && overlay.Enabled && (hasRules || !OverlayText.UsesCounting(overlay.Template));
             var camera = _runtime.Cameras.GetValueOrDefault(overlay.CameraId);
             var sent = overlay.Id == 0 ? null : _runtime.Sent.GetValueOrDefault(overlay.Id);
             var relevant = active || overlay.AppliedText is not null;
@@ -79,6 +81,10 @@ public partial class OverlayService : IOverlayService
                 state, active ? sent?.Text : null, sent?.AtUtc, error, error is null ? null : camera?.NextAttemptUtc);
         }
 
+        var now = Now;
+        var docks = (await _db.DockMappings.AsNoTracking().Where(m => m.ValidFromUtc <= now && (m.ValidToUtc == null || m.ValidToUtc > now))
+                .Select(m => m.DockCode).ToListAsync(cancellationToken))
+            .Select(c => c.ToUpperInvariant()).Distinct().OrderBy(c => c, StringComparer.Ordinal).ToList();
         var site = Sum(counters.SelectMany(g => g));
         var summary = overlays.FirstOrDefault(o => o.Kind == OverlayKind.Summary && o.Enabled);
         return new OverlayOverview(config.Enabled,
@@ -91,7 +97,7 @@ public partial class OverlayService : IOverlayService
                     View(overlays.FirstOrDefault(o => o.CameraId == c.Id && o.Kind == OverlayKind.Camera) ?? OverlayText.Default(c.Id, OverlayKind.Camera),
                         counters[c.Id].Any()));
             }).ToList(),
-            summary?.CameraId, View(summary ?? OverlayText.Default(0, OverlayKind.Summary), counters.Count > 0));
+            summary?.CameraId, View(summary ?? OverlayText.Default(0, OverlayKind.Summary), counters.Count > 0), docks);
     }
 
     /// <inheritdoc />
@@ -145,8 +151,8 @@ public partial class OverlayService : IOverlayService
         }
         if (rules.GroupBy(r => (r.Device, r.ScenarioKey)).Any(g => g.Count() > 1))
             throw new ArgumentException("A mesma regra foi informada mais de uma vez.");
-        if (options.Enabled && rules.Count == 0)
-            throw new ArgumentException("Escolha ao menos uma regra de entrada ou de saída para exibir a contagem.");
+        if (options.Enabled && rules.Count == 0 && OverlayText.UsesCounting(options.Template ?? string.Empty))
+            throw new ArgumentException("O texto usa {entradas}, {saidas} ou {total}: escolha ao menos uma regra de entrada ou de saída, ou retire esses campos.");
 
         await RequireCameraAsync(cameraId, cancellationToken);
         await ChangeAsync(async () =>
@@ -244,8 +250,8 @@ public partial class OverlayService : IOverlayService
             var client = await ClientAsync(cameraId, cancellationToken);
             texts = (await client.ListAsync(cancellationToken)).Count;
             active = await _db.OverlayConfigurations.AnyAsync(c => c.Enabled, cancellationToken)
-                && await _db.CameraOverlays.AnyAsync(o => o.CameraId == cameraId && o.Enabled, cancellationToken)
-                && await _db.PeopleCounters.AnyAsync(cancellationToken);
+                && (await _db.CameraOverlays.AsNoTracking().Where(o => o.CameraId == cameraId && o.Enabled).ToListAsync(cancellationToken)) is { Count: > 0 } enabled
+                && (enabled.Any(o => !OverlayText.UsesCounting(o.Template)) || await _db.PeopleCounters.AnyAsync(cancellationToken));
             _runtime.Cameras.TryRemove(cameraId, out _);
         }
         finally
@@ -278,13 +284,16 @@ public partial class OverlayService : IOverlayService
                 ? await _counting.UpdateAsync(config.ResetMinutes, config.ManualResetUtc, cancellationToken)
                 : new Dictionary<int, PeopleCount>();
             var online = await OnlineCamerasAsync(cancellationToken);
+            var docks = config.Enabled && overlays.Any(o => o.Enabled && OverlayText.DocksOf(o.Template).Count > 0)
+                ? await _docks.GetAsync(online, cancellationToken)
+                : new Dictionary<string, DockNow>();
 
             var work = new List<CameraWork>();
             foreach (var group in overlays.GroupBy(o => o.CameraId))
             {
                 var desired = new Dictionary<CameraOverlay, IReadOnlyDictionary<int, string>>();
-                foreach (var overlay in group.Where(o => o.Enabled))
-                    if (ValuesOf(overlay, counts, online) is { } values)
+                foreach (var overlay in group.Where(o => o.Enabled && config.Enabled))
+                    if (ValuesOf(overlay, counts, docks, online) is { } values)
                         desired[overlay] = values;
                 var state = _runtime.Cameras.GetOrAdd(group.Key, _ => new OverlayRuntime.CameraState());
                 var item = new CameraWork(group.Key, group.ToList(), desired, state);
@@ -342,17 +351,21 @@ public partial class OverlayService : IOverlayService
         }
     }
 
-    private IReadOnlyDictionary<int, string>? ValuesOf(CameraOverlay overlay, IReadOnlyDictionary<int, PeopleCount> counts, IReadOnlySet<int> online)
+    /// <summary>Valores a enviar; nulo quando o texto usa a contagem e nenhuma regra foi escolhida.</summary>
+    private IReadOnlyDictionary<int, string>? ValuesOf(CameraOverlay overlay, IReadOnlyDictionary<int, PeopleCount> counts,
+        IReadOnlyDictionary<string, DockNow> docks, IReadOnlySet<int> online)
     {
+        if (!OverlayText.UsesCounting(overlay.Template))
+            return OverlayText.ValuesOf(overlay, null, partial: false, allowNegative: false, docks, _settings);
         if (overlay.Kind == OverlayKind.Camera)
             return counts.TryGetValue(overlay.CameraId, out var own)
-                ? OverlayText.ValuesOf(overlay, online.Contains(overlay.CameraId) ? own : null, partial: false, allowNegative: counts.Count > 1, _settings.StaleText)
+                ? OverlayText.ValuesOf(overlay, online.Contains(overlay.CameraId) ? own : null, partial: false, allowNegative: counts.Count > 1, docks, _settings)
                 : null;
         if (counts.Count == 0)
             return null;
         var live = counts.Keys.Count(online.Contains);
         var sum = new PeopleCount(counts.Values.Sum(c => c.Entries), counts.Values.Sum(c => c.Exits));
-        return OverlayText.ValuesOf(overlay, live == 0 ? null : sum, partial: live < counts.Count, allowNegative: false, _settings.StaleText);
+        return OverlayText.ValuesOf(overlay, live == 0 ? null : sum, partial: live < counts.Count, allowNegative: false, docks, _settings);
     }
 
     private bool IsDue(CameraWork item)
@@ -386,7 +399,7 @@ public partial class OverlayService : IOverlayService
         {
             foreach (var (slot, value) in verify ? values.ToList() : Changes(overlay, values).ToList())
                 await client.SetSlotAsync(slot, value, cancellationToken);
-            _runtime.Sent[overlay.Id] = new OverlayRuntime.OverlaySent(values, Render(overlay, values), Now);
+            _runtime.Sent[overlay.Id] = new OverlayRuntime.OverlaySent(values, OverlayText.Render(overlay, values), Now);
         }
         if (verify)
             item.State.VerifiedAtUtc = Now;
@@ -401,8 +414,10 @@ public partial class OverlayService : IOverlayService
         {
             // O identificador muda quando a câmera reinicia; o texto com os slots é o que identifica o overlay.
             var layoutText = OverlayLayout.Parse(overlay.AppliedLayout)?.Text ?? OverlayText.LayoutOf(overlay).Text;
+            if (overlay.AppliedText is null && !OverlayText.IsDistinctive(layoutText))
+                continue;
             var candidates = existing.Where(e => !mine.ContainsValue(e)
-                && (OverlayText.Same(e.Text, overlay.AppliedText ?? layoutText) || OverlayText.IsRenderingOf(e.Text, layoutText, _settings.StaleText))).ToList();
+                && (OverlayText.Same(e.Text, overlay.AppliedText ?? layoutText) || OverlayText.IsRenderingOf(e.Text, layoutText, _settings))).ToList();
             if ((candidates.FirstOrDefault(e => e.Identity == overlay.Identity) ?? candidates.FirstOrDefault()) is { } found)
                 mine[overlay] = found;
         }
@@ -421,8 +436,8 @@ public partial class OverlayService : IOverlayService
         foreach (var (overlay, values) in item.Desired)
         {
             if (others.FirstOrDefault(o => OverlayText.UsesAnySlot(o.Text, values.Keys)) is { } conflict)
-                throw new OverlayException($"O texto {conflict.Identity} da câmera, que não é do coletor, já usa um dos slots #D{overlay.FirstSlot} a "
-                    + $"#D{overlay.FirstSlot + OverlayText.SlotsPerOverlay - 1}. Escolha outro slot inicial.", needsAttention: true);
+                throw new OverlayException($"O texto {conflict.Identity} da câmera, que não é do coletor, já usa um dos slots {OverlayText.SlotRange(overlay)}. "
+                    + "Escolha outro slot inicial.", needsAttention: true);
 
             var layout = OverlayText.LayoutOf(overlay);
             var serialized = layout.Serialize();
@@ -459,15 +474,6 @@ public partial class OverlayService : IOverlayService
         overlay.AppliedText = null;
         overlay.AppliedLayout = null;
         _runtime.Sent.TryRemove(overlay.Id, out _);
-    }
-
-    private static string Render(CameraOverlay overlay, IReadOnlyDictionary<int, string> values)
-    {
-        var text = overlay.Template;
-        var fields = new[] { "{entradas}", "{saidas}", "{total}" };
-        for (var i = 0; i < fields.Length; i++)
-            text = text.Replace(fields[i], values.GetValueOrDefault(overlay.FirstSlot + i));
-        return text;
     }
 
     private void Succeed(CameraWork item)
@@ -531,7 +537,7 @@ public partial class OverlayService : IOverlayService
         var isNew = overlay is null;
         overlay ??= new CameraOverlay { CameraId = cameraId, Kind = kind };
         overlay.Enabled = options.Enabled;
-        overlay.Template = (options.Template ?? string.Empty).Replace("\r", string.Empty).Trim();
+        overlay.Template = OverlayText.Canonical((options.Template ?? string.Empty).Replace("\r", string.Empty).Trim());
         overlay.Position = options.Position;
         overlay.FontSize = options.FontSize;
         overlay.TextColor = options.TextColor;
@@ -539,10 +545,16 @@ public partial class OverlayService : IOverlayService
         overlay.FirstSlot = options.FirstSlot;
         overlay.UpdatedAtUtc = Now;
         OverlayText.Validate(overlay);
+        if (overlay.Enabled && OverlayText.DocksOf(overlay.Template) is { Count: > 0 } docks)
+        {
+            var known = (await _db.DockMappings.AsNoTracking().Select(m => m.DockCode).Distinct().ToListAsync(cancellationToken)).ToHashSet(StringComparer.OrdinalIgnoreCase);
+            if (docks.FirstOrDefault(d => !known.Contains(d)) is { } unknown)
+                throw new ArgumentException($"A doca {unknown} não tem cenário vinculado. Cadastre o vínculo na tela Docas.");
+        }
         if (overlay.Enabled && existing.FirstOrDefault(o => o.Kind != kind && o.Enabled) is { } other)
         {
             if (OverlayText.SlotsOverlap(overlay, other))
-                throw new BusinessRuleException($"A câmera já usa os slots #D{other.FirstSlot} a #D{other.FirstSlot + OverlayText.SlotsPerOverlay - 1} no outro texto. Escolha outro slot inicial.");
+                throw new BusinessRuleException($"A câmera já usa os slots {OverlayText.SlotRange(other)} no outro texto. Escolha outro slot inicial.");
             if (overlay.Position == other.Position)
                 throw new BusinessRuleException("O texto da câmera e o resumo do site não podem ficar na mesma posição da mesma câmera.");
         }

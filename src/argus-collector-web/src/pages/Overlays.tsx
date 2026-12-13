@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { Loader2, PlugZap, RefreshCw, RotateCcw, Settings2 } from "lucide-react";
@@ -41,12 +41,45 @@ const Options = ({ id, label, value, items, onChange }: { id: string; label: str
   </div>
 );
 
-const TextFields = ({ id, value, onChange }: { id: string; value: OverlayOptions; onChange: (v: OverlayOptions) => void }) => (
+const MAX_SLOT = 16;
+const countingFields: [string, string][] = [["Entradas", "{entradas}"], ["Saídas", "{saidas}"], ["Total", "{total}"]];
+const fieldsOf = (template: string) => new Set(template.match(/\{[^{}\r\n]*\}/g) ?? []);
+
+const TextFields = ({ id, value, docks, onChange }: { id: string; value: OverlayOptions; docks: string[]; onChange: (v: OverlayOptions) => void }) => {
+  const text = useRef<HTMLTextAreaElement>(null);
+  const insert = (field: string) => {
+    const start = text.current?.selectionStart ?? value.template.length;
+    const end = text.current?.selectionEnd ?? start;
+    onChange({ ...value, template: value.template.slice(0, start) + field + value.template.slice(end) });
+    requestAnimationFrame(() => {
+      text.current?.focus();
+      text.current?.setSelectionRange(start + field.length, start + field.length);
+    });
+  };
+  const used = fieldsOf(value.template).size;
+  const last = value.firstSlot + used - 1;
+  const buttons = (items: [string, string][]) => items.map(([label, field]) => (
+    <Button key={field} type="button" size="sm" variant="outline" className="h-7 px-2 text-xs" title={`Insere ${field}`} onClick={() => insert(field)}>{label}</Button>
+  ));
+  return (
   <div className="space-y-4">
     <div className="space-y-1.5">
       <Label htmlFor={`${id}-text`}>Texto no vídeo</Label>
-      <Textarea id={`${id}-text`} rows={4} maxLength={200} className="font-mono text-sm" value={value.template} onChange={(e) => onChange({ ...value, template: e.target.value })} />
-      <p className="text-xs text-muted-foreground">Campos: {"{entradas}"}, {"{saidas}"} e {"{total}"}.</p>
+      <Textarea ref={text} id={`${id}-text`} rows={5} maxLength={500} className="font-mono text-sm" value={value.template} onChange={(e) => onChange({ ...value, template: e.target.value })} />
+      <p className="text-xs text-muted-foreground">Escreva o que quiser. Os botões inserem campos que o coletor atualiza.</p>
+      <div className="space-y-2 pt-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="w-20 text-xs text-muted-foreground">Contagem</span>
+          {buttons(countingFields)}
+        </div>
+        {docks.map((d) => (
+          <div key={d} className="flex flex-wrap items-center gap-2">
+            <span className="w-20 truncate text-xs text-muted-foreground" title={d}>Doca {d}</span>
+            {buttons([["Alarme", `{alarme:${d}}`], ["Tempo", `{tempo:${d}}`]])}
+          </div>
+        ))}
+        {docks.length === 0 && <p className="text-xs text-muted-foreground">Para usar alarme e tempo, vincule um cenário à doca na tela Docas.</p>}
+      </div>
     </div>
     <div className="grid gap-4 sm:grid-cols-3">
       <Options id={`${id}-position`} label="Posição" value={value.position} items={positions} onChange={(position) => onChange({ ...value, position })} />
@@ -59,12 +92,15 @@ const TextFields = ({ id, value, onChange }: { id: string; value: OverlayOptions
       </div>
       <div className="space-y-1.5">
         <Label htmlFor={`${id}-slot`}>Primeiro slot (#D)</Label>
-        <Input id={`${id}-slot`} type="number" min={1} max={14} value={value.firstSlot} onChange={(e) => onChange({ ...value, firstSlot: Number(e.target.value) })} />
-        <p className="text-xs text-muted-foreground">Usa três seguidos. Mude só se outro sistema já usar estes.</p>
+        <Input id={`${id}-slot`} type="number" min={1} max={MAX_SLOT} value={value.firstSlot} onChange={(e) => onChange({ ...value, firstSlot: Number(e.target.value) })} />
+        <p className={`text-xs ${last > MAX_SLOT ? "text-destructive" : "text-muted-foreground"}`}>
+          {used === 0 ? "Texto sem campos não usa slot." : `Usa ${used === 1 ? `#D${value.firstSlot}` : `#D${value.firstSlot} a #D${last}`}; a câmera vai até #D${MAX_SLOT}.`}
+        </p>
       </div>
     </div>
   </div>
-);
+  );
+};
 
 const StateCell = ({ view }: { view: OverlayView }) => (
   <div className="space-y-1">
@@ -87,7 +123,7 @@ const useSaved = (onDone?: () => void) => {
 
 const ruleId = (r: { device: number; scenarioKey: string }) => `${r.device}:${r.scenarioKey}`;
 
-const CameraForm = ({ camera, onClose }: { camera: OverlayCamera; onClose: () => void }) => {
+const CameraForm = ({ camera, docks, onClose }: { camera: OverlayCamera; docks: string[]; onClose: () => void }) => {
   const rules = useQuery({ queryKey: ["overlay-rules", camera.cameraId], queryFn: () => collectorApi.overlayRules(camera.cameraId) });
   const [options, setOptions] = useState(camera.overlay.options);
   const [directions, setDirections] = useState<Record<string, CountingDirection>>(
@@ -122,7 +158,10 @@ const CameraForm = ({ camera, onClose }: { camera: OverlayCamera; onClose: () =>
       <div className="space-y-5">
         <div className="space-y-2">
           <div className="flex items-center justify-between gap-4">
-            <p className="text-sm font-medium">Regras contadas</p>
+            <div>
+              <p className="text-sm font-medium">Regras contadas</p>
+              <p className="text-xs text-muted-foreground">Só para exibir entradas, saídas e total.</p>
+            </div>
             <Button size="sm" variant="outline" disabled={discover.isPending} onClick={() => discover.mutate()}>
               {discover.isPending ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <RefreshCw className="mr-1 h-4 w-4" />}Buscar na câmera
             </Button>
@@ -160,9 +199,9 @@ const CameraForm = ({ camera, onClose }: { camera: OverlayCamera; onClose: () =>
         </div>
         <label className="flex items-start gap-2 text-sm">
           <Checkbox checked={options.enabled} onCheckedChange={(v) => setOptions({ ...options, enabled: v === true })} className="mt-0.5" />
-          <span>Exibir a contagem no vídeo desta câmera<br /><span className="text-xs text-muted-foreground">Desmarcado, as regras acima continuam somadas no resumo do site.</span></span>
+          <span>Exibir o texto no vídeo desta câmera<br /><span className="text-xs text-muted-foreground">Desmarcado, as regras acima continuam somadas no resumo do site.</span></span>
         </label>
-        {options.enabled && <TextFields id="camera" value={options} onChange={setOptions} />}
+        {options.enabled && <TextFields id="camera" value={options} docks={docks} onChange={setOptions} />}
         {save.error && <ErrorAlert error={save.error} title="Não foi salvo" />}
       </div>
       <DialogFooter>
@@ -185,7 +224,7 @@ const GeneralCard = ({ overview }: { overview: OverlayOverview }) => {
     <Card>
       <CardHeader className="flex flex-row items-start justify-between space-y-0">
         <div>
-          <CardTitle className="text-base">Contagem do site</CardTitle>
+          <CardTitle className="text-base">Overlay e contagem de pessoas</CardTitle>
           <CardDescription>
             Calculada neste servidor, sem internet. {overview.enabled ? `Desde ${formatUtcBR(overview.periodStartUtc)}.` : "Só avança com o overlay ligado."}
           </CardDescription>
@@ -262,7 +301,7 @@ const SummaryCard = ({ overview }: { overview: OverlayOverview }) => {
           </div>
           {overview.summaryCameraId && <StateCell view={overview.summary} />}
         </div>
-        {cameraId !== NONE && <TextFields id="summary" value={options} onChange={setOptions} />}
+        {cameraId !== NONE && <TextFields id="summary" value={options} docks={overview.docks} onChange={setOptions} />}
         {save.error && <ErrorAlert error={save.error} title="Não foi salvo" />}
         <Button disabled={save.isPending} onClick={() => save.mutate()}>
           {save.isPending && <Loader2 className="mr-1 h-4 w-4 animate-spin" />}Salvar resumo
@@ -272,7 +311,7 @@ const SummaryCard = ({ overview }: { overview: OverlayOverview }) => {
   );
 };
 
-/** Contagem de pessoas escrita no vídeo das câmeras. */
+/** Textos escritos no vídeo das câmeras. */
 const Overlays = () => {
   const qc = useQueryClient();
   const overview = useQuery({ queryKey: ["overlays"], queryFn: collectorApi.overlays, refetchInterval: 3000 });
@@ -289,14 +328,14 @@ const Overlays = () => {
 
   return (
     <>
-      <PageHeader title="Overlay" description="Escreve no vídeo das câmeras quantas pessoas entraram, saíram e estão no site." />
+      <PageHeader title="Overlay" description="Escreve no vídeo das câmeras a contagem de pessoas, o alarme e o tempo das docas ou um texto livre." />
       <div className="space-y-6">
         {overview.error && <ErrorAlert error={overview.error} title="Sem atualização" />}
         <GeneralCard overview={o} />
         <Card>
           <CardHeader>
             <CardTitle className="text-base">Câmeras</CardTitle>
-            <CardDescription>Cada câmera mostra a própria contagem. O usuário da câmera precisa do perfil Operador.</CardDescription>
+            <CardDescription>Cada câmera tem o próprio texto. O usuário da câmera precisa do perfil Operador.</CardDescription>
           </CardHeader>
           <CardContent>
             {test.error && <div className="mb-4"><ErrorAlert error={test.error} title="Teste do overlay falhou" /></div>}
@@ -343,9 +382,9 @@ const Overlays = () => {
         <DialogContent className="max-h-[90vh] max-w-2xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>{editing?.name}</DialogTitle>
-            <DialogDescription>Escolha quais linhas contam entrada e saída e como o texto aparece no vídeo.</DialogDescription>
+            <DialogDescription>Escolha o texto e como ele aparece no vídeo.</DialogDescription>
           </DialogHeader>
-          {editing && <CameraForm key={editing.cameraId} camera={editing} onClose={() => setEditing(null)} />}
+          {editing && <CameraForm key={editing.cameraId} camera={editing} docks={o.docks} onClose={() => setEditing(null)} />}
         </DialogContent>
       </Dialog>
     </>

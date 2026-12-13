@@ -45,7 +45,7 @@ ArgusAnalytics/
 | Permanência por doca calculada pela contagem (tolerância, duração mínima, faixas), tela e CSV | Feito |
 | Réplica no Supabase (Postgres, esquema `argus`): câmeras, docas, sessões, eventos, permanências e alertas | Feito; testado com Postgres local, **Supabase real não validado** |
 | Alertas por e-mail (Azure Communication Services) a cada troca de faixa e liberação da doca, destinatários por doca | Feito; **envio real não validado** |
-| Overlay: entradas, saídas e total escritos no vídeo das câmeras, com resumo do site em uma delas, sem depender do Supabase | Feito; testado com câmera simulada, **câmera real não validada** |
+| Overlay: contagem de pessoas, alarme e tempo das docas e textos livres no vídeo das câmeras, com resumo do site em uma delas, sem depender do Supabase | Feito; testado com câmera simulada, **câmera real não validada** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -75,7 +75,7 @@ dotnet ef migrations add <Nome> -o Data/Migrations
 - **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (30, igual à regra Verde), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
 - **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
 - **`Notifications:*`** — monitor de alertas: `PollSeconds` (15), `LookbackHours` (12), `LateGraceMinutes` (15: trocas mais antigas, como com o serviço parado, não geram e-mail), `MaxAttempts` (5) e `SendTimeoutSeconds` (60). Remetente, connection string e destinatários são cadastrados na tela **Notificações**.
-- **`Overlay:*`** — contagem no vídeo: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o texto na câmera e reenvia), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `StaleText` (`SEM DADOS`), `MaxConcurrentCameras` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Ligar, regras e textos ficam na tela **Overlay**.
+- **`Overlay:*`** — contagem no vídeo: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o texto na câmera e reenvia), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `StaleText` (`SEM DADOS`), `DockFreeText` (`LIVRE`), `DockDisabledText` (`DESATIVADA`), `DockLevelTexts` (nome do alarme por faixa de `DockStays:Levels`), `MaxConcurrentCameras` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Ligar, regras e textos ficam na tela **Overlay**.
 - **`Capture:*`** — fila (`QueueCapacity`), reconexão (`InitialReconnectDelayMs`, `MaxReconnectDelayMs` = 30 s), timeouts, keepalive (0 = metade do timeout da câmera) e `AllowBasicAuthentication` (desligado: RTSP só com Digest e, no HTTPS, Basic só com o certificado da câmera validado; ligado: Basic também no RTSP e com validação ignorada, expondo a senha).
 
 ### Credenciais
@@ -106,11 +106,25 @@ Desenvolvimento: `cd src/argus-collector-web && bun run dev` (porta 8080, encami
 - Na consulta e nas exportações JSONL/CSV, `dockCode` vem do vínculo vigente no horário informado pela câmera (sem ele, o de recebimento). Sem vínculo, fica vazio. Os eventos gravados não são alterados.
 - Cada doca pode ser **ativada ou desativada** (card Docas, no topo da tela). Desativada, ela não gera alertas e aparece como `Desativada` na réplica (`argus.docks.enabled`); eventos e permanências continuam gravados. Sem alteração, toda doca é ativa.
 
-## Overlay com a contagem de pessoas
+## Overlay no vídeo das câmeras
 
-A tela **Overlay** escreve no vídeo das câmeras quantas pessoas entraram, saíram e o total atual. O cálculo usa só o banco local; não precisa de internet nem do Supabase. Vem **desligado**.
+A tela **Overlay** escreve no vídeo um texto livre por câmera (até 500 caracteres). Os botões da tela inserem campos que o coletor atualiza:
 
-1. Em cada câmera, **Configurar**: escolha quais regras de cruzamento de linha contam entrada e saída. O nome da regra só sugere o sentido; nada é escolhido automaticamente. A lista vem da coleta (a câmera publica um resumo por minuto, mesmo sem passagens) ou de **Buscar na câmera**. Só cenários de contagem por cruzamento de linha contam.
+| Campo | Mostra |
+|---|---|
+| `{entradas}`, `{saidas}`, `{total}` | Contagem de pessoas da câmera; no resumo, do site |
+| `{alarme:D01}` | `LIVRE`, `EM USO` (Amarelo), `EM ATENÇÃO` (Laranja), `ATRASADO` (Vermelho), `ATRASADO CRÍTICO` (Roxo), `SEM DADOS` ou `DESATIVADA` |
+| `{tempo:D01}` | Tempo desde a entrada do veículo (`41 min`, `1 h 11 min`); `--` sem veículo ou sem dados |
+
+- Qualquer câmera pode mostrar qualquer doca com cenário vinculado. Texto sem campos também vale, e a contagem de pessoas não é obrigatória.
+- A doca usa o mesmo cálculo de **Permanências** (faixas e tolerância de `DockStays`), refeito a cada 10 s. Abaixo da primeira faixa (30 s) aparece `LIVRE`; depois que o veículo sai, o alarme continua até vencer a tolerância.
+- A doca fica em `SEM DADOS` sem coleta, sem eventos por mais de `MaxSilenceSeconds` ou, depois de uma interrupção com veículo, até a próxima leitura.
+
+### Contagem de pessoas
+
+O cálculo usa só o banco local; não precisa de internet nem do Supabase. Vem **desligado**.
+
+1. Em cada câmera, **Configurar**: para exibir a contagem, escolha quais regras de cruzamento de linha contam entrada e saída. O nome da regra só sugere o sentido; nada é escolhido automaticamente. A lista vem da coleta (a câmera publica um resumo por minuto, mesmo sem passagens) ou de **Buscar na câmera**. Só cenários de contagem por cruzamento de linha contam.
 2. Em **Resumo do site**, escolha a câmera que mostra a soma. Ela pode mostrar também a própria contagem, em outra posição.
 3. **Ligar overlay** e **Testar**. O usuário cadastrado da câmera precisa do perfil **Operador**.
 
@@ -118,7 +132,7 @@ A tela **Overlay** escreve no vídeo das câmeras quantas pessoas entraram, saí
 - **Zerar agora** zera o overlay de todas as câmeras na hora. Zerar o contador na própria câmera não zera o overlay: o coletor continua somando a partir do novo contador.
 - O total é entradas menos saídas. No resumo, saídas acima das entradas aparecem como `--`: indica sentido trocado ou pessoas que já estavam no local. Com mais de uma câmera, o total de cada porta pode ser negativo (entra por uma, sai por outra).
 - Sem conexão com a coleta por mais de 30 s, a câmera mostra `SEM DADOS`; o resumo mostra `(parcial)` enquanto faltar alguma. Linha sem passagens, com a conexão ativa, continua com o último valor.
-- Cada texto usa três slots de texto dinâmico da Axis (`#D1` a `#D3` na câmera, `#D4` a `#D6` no resumo). Se outro texto da câmera já usar um deles, o coletor acusa o conflito e não sobrescreve.
+- Cada campo diferente do texto usa um slot de texto dinâmico da Axis, em sequência a partir do primeiro slot escolhido (padrão `#D1` na câmera e `#D4` no resumo; a câmera vai até `#D16`). Se outro texto da câmera já usar um deles, o coletor acusa o conflito e não sobrescreve.
 - Só os textos criados pelo coletor são alterados. Desligar o overlay os remove; excluir a câmera do cadastro antes de desligar deixa o texto no vídeo.
 - Falha em uma câmera não afeta as outras nem a coleta: as tentativas se espaçam até 60 s e, na volta, vai só o valor mais recente.
 

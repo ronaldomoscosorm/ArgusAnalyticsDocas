@@ -3,7 +3,7 @@ using RMTecnologia.ArgusMetadataCollector.Core.Models;
 
 namespace RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 
-/// <summary>Escreve a contagem de pessoas no vídeo das câmeras, calculada só com o banco local.</summary>
+/// <summary>Escreve no vídeo das câmeras a contagem de pessoas, a situação das docas e textos livres, só com o banco local.</summary>
 public interface IOverlayService
 {
     /// <summary>Configuração, contagem do dia e situação por câmera.</summary>
@@ -101,5 +101,6 @@ public sealed record OverlayCameraView(int CameraId, string Name, bool Online, l
 /// <param name="Cameras">Câmeras cadastradas.</param>
 /// <param name="SummaryCameraId">Câmera do resumo.</param>
 /// <param name="Summary">Overlay do resumo.</param>
+/// <param name="Docks">Docas com vínculo vigente, que podem ser usadas em {alarme:DOCA} e {tempo:DOCA}.</param>
 public sealed record OverlayOverview(bool Enabled, string ResetTime, DateTime PeriodStartUtc, long Entries, long Exits, long Total,
-    IReadOnlyList<OverlayCameraView> Cameras, int? SummaryCameraId, OverlayView Summary);
+    IReadOnlyList<OverlayCameraView> Cameras, int? SummaryCameraId, OverlayView Summary, IReadOnlyList<string> Docks);

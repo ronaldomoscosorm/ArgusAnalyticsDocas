@@ -6,6 +6,7 @@ using RMTecnologia.ArgusMetadataCollector.Core;
 using RMTecnologia.ArgusMetadataCollector.Core.Analytics;
 using RMTecnologia.ArgusMetadataCollector.Core.Capture;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Docks;
 using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
@@ -84,6 +85,32 @@ public class OverlayTests
                 Items = data.Select((d, i) => new MetadataEventItem { Group = MessageItemGroup.Data, Ordinal = i, Name = d.Key, Value = d.Value }).ToList()
             });
             await ctx.SaveChangesAsync();
+        }
+
+        public async Task MapDockAsync(int cameraId, string scenario, string dock)
+        {
+            await using var scope = Db.Scope();
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().CreateAsync(cameraId, scenario, dock, Noon.AddDays(-1), null);
+        }
+
+        /// <summary>Avança o relógio com o resumo por minuto da câmera; com <paramref name="total"/>, publica a ocupação no início.</summary>
+        public async Task DockAsync(int cameraId, string scenario, TimeSpan advance, int? total = null)
+        {
+            await using var scope = Db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            MetadataEvent Event(DateTime at, int? count) => new()
+            {
+                RawMessage = new RawMessage { CameraId = cameraId, ReceivedAtUtc = at, Format = "xml", Payload = new byte[] { 1 }, PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed },
+                Kind = MetadataEventKind.Notification, CameraId = cameraId, CaptureSessionId = _sessions[cameraId], ReceivedAtUtc = at, CameraTimeUtc = at, Topic = "t",
+                Operation = PropertyOperation.Changed, AnalyticsDevice = 1, ScenarioKey = scenario, AnalyticsEventType = count is null ? "EventInterval" : "",
+                Items = count is null ? new() : new() { new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = $"{count}" } }
+            };
+            if (total is not null)
+                ctx.MetadataEvents.Add(Event(Time.Now, total));
+            for (var at = Time.Now; at <= Time.Now + advance; at = at.AddMinutes(1))
+                ctx.MetadataEvents.Add(Event(at, null));
+            await ctx.SaveChangesAsync();
+            Time.Now += advance;
         }
 
         public async Task<T> UseAsync<T>(Func<IOverlayService, Task<T>> action)
@@ -210,7 +237,7 @@ public class OverlayTests
 
         await site.ConfigureAsync(id, o => o with { Template = "Dentro: {total}", Position = "bottom", FontSize = 40 });
         await site.RunAsync();
-        Assert.Equal(new[] { "Dentro: #D3", "Corredor" }, device.Overlays.Values);
+        Assert.Equal(new[] { "Dentro: #D1", "Corredor" }, device.Overlays.Values);
         Assert.Equal(40, device.LastOverlayParameters.GetProperty("fontSize").GetInt32());
         Assert.DoesNotContain("camera", device.LastOverlayParameters.EnumerateObject().Select(p => p.Name));
         await site.ConfigureAsync(id, o => o with { FontSize = null });
@@ -395,6 +422,136 @@ public class OverlayTests
     }
 
     [Fact]
+    public async Task Dock_alarm_and_time_follow_the_stay_on_any_camera_without_counting_rules()
+    {
+        await using var site = await Site.StartAsync(2);
+        var (dock, _) = site.Cameras[0];
+        var (screen, device) = site.Cameras[1];
+        await site.MapDockAsync(dock, "1", "D01");
+        await site.ConfigureAsync(screen, o => o with { Template = "Doca 1: {Alarme: d01}\nTempo: {tempo:D01}" }, Array.Empty<CounterRule>());
+        await site.EnableAsync();
+        Assert.Equal(new[] { "D01" }, (await site.GetAsync()).Docks);
+
+        async Task ExpectAsync(string alarm, string time)
+        {
+            await site.RunAsync();
+            Assert.Equal((alarm, time), (device.Slots[1], device.Slots[2]));
+        }
+
+        await ExpectAsync("SEM DADOS", "--");
+        Assert.Equal("Doca 1: #D1\nTempo: #D2", Assert.Single(device.Overlays).Value);
+        await site.DockAsync(dock, "1", TimeSpan.FromMinutes(1), total: 0);
+        await ExpectAsync("LIVRE", "--");
+        await site.DockAsync(dock, "1", TimeSpan.FromSeconds(20), total: 1);
+        await ExpectAsync("LIVRE", "--");
+        await site.DockAsync(dock, "1", TimeSpan.FromSeconds(10));
+        await ExpectAsync("EM USO", "0 min");
+        await site.DockAsync(dock, "1", TimeSpan.FromMinutes(40));
+        await ExpectAsync("EM USO", "40 min");
+        await site.DockAsync(dock, "1", TimeSpan.FromSeconds(30));
+        await ExpectAsync("EM ATENÇÃO", "41 min");
+        await site.DockAsync(dock, "1", TimeSpan.FromMinutes(15));
+        await ExpectAsync("ATRASADO", "56 min");
+        await site.DockAsync(dock, "1", TimeSpan.FromMinutes(15));
+        await ExpectAsync("ATRASADO CRÍTICO", "1 h 11 min");
+        Assert.Equal("Doca 1: ATRASADO CRÍTICO\nTempo: 1 h 11 min", (await site.GetAsync()).Cameras[1].Overlay.Text);
+
+        // Mais longa que a janela do cálculo, sem nenhuma mudança, e com o serviço reiniciado.
+        await site.DockAsync(dock, "1", TimeSpan.FromHours(13));
+        await ExpectAsync("ATRASADO CRÍTICO", "14 h 11 min");
+        var cache = site.Db.Provider.GetRequiredService<DockStatusCache>();
+        (cache.Tracker, cache.ComputedAtUtc, cache.LastSuccessUtc) = (new(), null, null);
+        await ExpectAsync("ATRASADO CRÍTICO", "14 h 11 min");
+
+        await site.DockAsync(dock, "1", TimeSpan.FromSeconds(20), total: 0);
+        await ExpectAsync("ATRASADO CRÍTICO", "14 h 11 min");
+        await site.DockAsync(dock, "1", TimeSpan.FromSeconds(20));
+        await ExpectAsync("LIVRE", "--");
+        Assert.DoesNotContain("list", device.OverlayCalls.TakeLast(2));
+    }
+
+    [Fact]
+    public async Task Dock_without_reliable_data_is_never_shown_as_free()
+    {
+        await using var site = await Site.StartAsync(1);
+        var (id, device) = site.Cameras[0];
+        await site.MapDockAsync(id, "1", "D01");
+        await site.ConfigureAsync(id, o => o with { Template = "{alarme:D01} {tempo:D01}" }, Array.Empty<CounterRule>());
+        await site.EnableAsync();
+        await site.DockAsync(id, "1", TimeSpan.FromMinutes(5), total: 1);
+        await site.RunAsync();
+        Assert.Equal("EM USO", device.Slots[1]);
+
+        // Conectada, mas sem eventos da doca além do silêncio máximo; ao voltar, a ocupação ainda é desconhecida.
+        site.Time.Now += TimeSpan.FromMinutes(3);
+        await site.RunAsync();
+        Assert.Equal(("SEM DADOS", "--"), (device.Slots[1], device.Slots[2]));
+        await site.DockAsync(id, "1", TimeSpan.FromMinutes(1));
+        await site.RunAsync();
+        Assert.Equal("SEM DADOS", device.Slots[1]);
+        await site.DockAsync(id, "1", TimeSpan.FromMinutes(1), total: 0);
+        await site.RunAsync();
+        Assert.Equal("LIVRE", device.Slots[1]);
+
+        site.Connect(id, false);
+        await site.DockAsync(id, "1", TimeSpan.FromSeconds(40));
+        await site.RunAsync();
+        Assert.Equal("SEM DADOS", device.Slots[1]);
+        site.Connect(id, true);
+
+        await using (var scope = site.Db.Scope())
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().SetDockEnabledAsync("D01", false);
+        site.Time.Now += TimeSpan.FromSeconds(10);
+        await site.RunAsync();
+        Assert.Equal("DESATIVADA", device.Slots[1]);
+    }
+
+    [Fact]
+    public async Task Free_text_uses_no_slot_and_never_takes_over_an_equal_text_of_the_camera()
+    {
+        await using var site = await Site.StartAsync(1);
+        var (id, device) = site.Cameras[0];
+        device.Overlays[0] = "Uso 100%% #D1";
+        device.Overlays[1] = "Aviso: 50%% ##1";
+        await site.ConfigureAsync(id, o => o with { Template = "Aviso: 50% #1" }, Array.Empty<CounterRule>());
+        await site.EnableAsync();
+        await site.RunAsync();
+        Assert.Equal(3, device.Overlays.Count);
+        Assert.Equal("Aviso: 50%% ##1", device.Overlays[2]);
+        Assert.Empty(device.Slots);
+        var view = (await site.GetAsync()).Cameras[0].Overlay;
+        Assert.Equal((OverlayState.Updated, "Aviso: 50% #1"), (view.State, view.Text));
+        Assert.Contains("aceitou", await site.UseAsync(s => s.TestAsync(id)));
+
+        await site.EnableAsync(false);
+        await site.RunAsync();
+        Assert.Equal(new[] { 0, 1 }, device.Overlays.Keys);
+    }
+
+    [Fact]
+    public async Task Counting_docks_and_free_text_share_one_overlay()
+    {
+        await using var site = await Site.StartAsync(1);
+        var (id, device) = site.Cameras[0];
+        device.ListsRenderedText = true;
+        await site.MapDockAsync(id, "3", "D01");
+        await site.ConfigureAsync(id, o => o with { Template = "Portão {alarme:D01} {tempo:D01}\nPessoas {total} ({entradas} entraram)\n{alarme:D01}", FirstSlot = 13 });
+        await site.EnableAsync();
+        await site.CrossAsync(id, "1", 3);
+        await site.DockAsync(id, "3", TimeSpan.FromMinutes(2), total: 1);
+        await site.RunAsync();
+        Assert.Equal("Portão #D13 #D14\nPessoas #D15 (#D16 entraram)\n#D13", Assert.Single(device.Overlays).Value);
+        Assert.Equal("Portão EM USO 2 min\nPessoas 3 (3 entraram)\nEM USO", (await site.GetAsync()).Cameras[0].Overlay.Text);
+
+        await site.DockAsync(id, "3", TimeSpan.FromMinutes(2));
+        await site.RunAsync();
+        Assert.Single(device.Overlays);
+        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { FirstSlot = 14 }));
+        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { Template = "Doca {alarme:D01" }));
+        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { Template = "{cor:D01}" }));
+    }
+
+    [Fact]
     public async Task Invalid_configuration_is_rejected()
     {
         await using var site = await Site.StartAsync(1);
@@ -402,7 +559,7 @@ public class OverlayTests
         await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, rules: Array.Empty<CounterRule>()));
         await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, rules: new[] { new CounterRule(1, "ANY", CountingDirection.In) }));
         await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, rules: new[] { new CounterRule(1, "1", CountingDirection.None) }));
-        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { Template = "Pessoas" }));
+        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { Template = "Doca {alarme:D99}" }));
         await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { Template = "{total} {outro}" }));
         await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(id, o => o with { FirstSlot = 15 }));
         await Assert.ThrowsAsync<ArgumentException>(() => site.EnableAsync(reset: "25:00"));

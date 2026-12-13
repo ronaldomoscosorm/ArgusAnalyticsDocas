@@ -115,7 +115,8 @@ public class DockStayService : IDockStayService
             }
         }
 
-        _logger.LogInformation("Permanências de {From:o} a {To:o} (câmera {CameraId}, doca {Dock}, tolerância {Tolerance}s, mínimo {Minimum}s): {Stays} em {Docks} doca(s)",
+        // O acompanhamento em tempo real repete o cálculo a cada poucos segundos.
+        _logger.Log(query.AsOfUtc is null ? LogLevel.Information : LogLevel.Debug, "Permanências de {From:o} a {To:o} (câmera {CameraId}, doca {Dock}, tolerância {Tolerance}s, mínimo {Minimum}s): {Stays} em {Docks} doca(s)",
             query.FromUtc, query.ToUtc, query.CameraId, dockFilter, tolerance, minimum, stays.Count, summaries.Count);
         return new DockStayReport(query.FromUtc, query.ToUtc, parameters,
             summaries.OrderBy(s => s.CameraId).ThenBy(s => s.DockCode).ToList(),

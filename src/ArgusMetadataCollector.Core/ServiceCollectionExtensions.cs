@@ -83,6 +83,8 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<PeopleCountingCursor>();
         services.AddSingleton<OverlayRuntime>();
         services.AddScoped<IPeopleCountingService, PeopleCountingService>();
+        services.AddSingleton<DockStatusCache>();
+        services.AddScoped<IDockStatusService, DockStatusService>();
         services.AddScoped<IOverlayService, OverlayService>();
 
         return services;

@@ -18,6 +18,21 @@ public class OverlaySettings
     /// <summary>Texto exibido sem dados confiáveis.</summary>
     public string StaleText { get; set; } = "SEM DADOS";
 
+    /// <summary>Alarme de uma doca livre.</summary>
+    public string DockFreeText { get; set; } = "LIVRE";
+
+    /// <summary>Alarme de uma doca desativada pelo usuário.</summary>
+    public string DockDisabledText { get; set; } = "DESATIVADA";
+
+    /// <summary>Nome do alarme por faixa de <c>DockStays:Levels</c>. Faixa ausente aparece com o próprio nome.</summary>
+    public Dictionary<string, string> DockLevelTexts { get; set; } = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ["Amarelo"] = "EM USO",
+        ["Laranja"] = "EM ATENÇÃO",
+        ["Vermelho"] = "ATRASADO",
+        ["Roxo"] = "ATRASADO CRÍTICO"
+    };
+
     /// <summary>Câmeras atualizadas ao mesmo tempo (padrão 10).</summary>
     public int MaxConcurrentCameras { get; set; } = 10;
 
