@@ -78,6 +78,7 @@ public static class ServiceCollectionExtensions
         services.TryAddSingleton<IEmailSender, AzureCommunicationEmailSender>();
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IDockAlertService, DockAlertService>();
+        services.AddSingleton<ReplicaStayTracker>();
         services.AddScoped<IReplicationService, ReplicationService>();
         services.AddSingleton<PeopleCountingCursor>();
         services.AddSingleton<OverlayRuntime>();

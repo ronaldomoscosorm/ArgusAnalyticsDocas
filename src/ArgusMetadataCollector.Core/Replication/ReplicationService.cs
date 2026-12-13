@@ -21,17 +21,19 @@ public class ReplicationService : IReplicationService
     private readonly CollectorDbContext _db;
     private readonly ISecretProtector _protector;
     private readonly IDockStayService _stays;
+    private readonly ReplicaStayTracker _tracker;
     private readonly ReplicationSettings _settings;
     private readonly DockStaySettings _staySettings;
     private readonly TimeProvider _time;
     private readonly ILogger<ReplicationService> _logger;
 
-    public ReplicationService(CollectorDbContext db, ISecretProtector protector, IDockStayService stays, IOptions<ReplicationSettings> settings,
+    public ReplicationService(CollectorDbContext db, ISecretProtector protector, IDockStayService stays, ReplicaStayTracker tracker, IOptions<ReplicationSettings> settings,
         IOptions<DockStaySettings> staySettings, TimeProvider time, ILogger<ReplicationService> logger)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _protector = protector ?? throw new ArgumentNullException(nameof(protector));
         _stays = stays ?? throw new ArgumentNullException(nameof(stays));
+        _tracker = tracker ?? throw new ArgumentNullException(nameof(tracker));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
         _staySettings = staySettings?.Value ?? throw new ArgumentNullException(nameof(staySettings));
         _time = time ?? throw new ArgumentNullException(nameof(time));
@@ -207,12 +209,11 @@ public class ReplicationService : IReplicationService
             target.LastNotificationId = Math.Max(target.LastNotificationId, notifications[^1].Id);
         }
 
-        var report = await _stays.ComputeAsync(new DockStayQuery(null, null, from, now.AddMinutes(1), AsOfUtc: now), cancellationToken);
-        var stableFrom = from.AddSeconds(Math.Max(_staySettings.MaxSilenceSeconds, report.Parameters.GapToleranceSeconds));
-        var stays = report.Stays.Where(x => x.StartUtc >= stableFrom).ToList();
-        await writer.ReplaceStaysAsync(stableFrom, stays, report.Parameters, now, cancellationToken);
+        var stays = await _tracker.ComputeAsync(_stays, mappings, _staySettings, window, target.LastSuccessUtc, now, cancellationToken);
+        await writer.ReplaceStaysAsync(stays, now, cancellationToken);
+        _tracker.Commit(stays, mappings);
 
-        return new ReplicationRunResult(events, sessions.Count, stays.Count, notifications.Count, more);
+        return new ReplicationRunResult(events, sessions.Count, stays.Stays.Count, notifications.Count, more);
     }
 
     private async Task<ReplicationTarget> LoadOrCreateAsync(CancellationToken cancellationToken)
