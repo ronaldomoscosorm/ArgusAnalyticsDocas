@@ -8,8 +8,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 1. **Coletor (.NET 8, serviço Windows)**: lê eventos ONVIF em XML pelo RTSP, grava em SQLite, calcula
    as permanências e replica para o Supabase. Tem API local, interface React e exportação.
-   A partir da 1.0.15: analíticos por regra (tela **Analíticos**) e contagem de pessoas escrita no vídeo das câmeras
-   (tela **Overlay**).
+   A partir da 1.0.15: analíticos por regra (tela **Analíticos**) e textos escritos no vídeo das câmeras (tela **Overlay**):
+   contagem de pessoas e, desde a 1.0.17, alarme e tempo das docas e texto livre.
 2. **Supabase (projeto "Docas")**: réplica, indicadores, separação por cliente e site, contagem de pessoas.
 3. **Painel Lovable "Dockside Yard Radar"**: lê só as views e as RPCs do Supabase.
 
@@ -22,12 +22,14 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.16** (pacote de 13/12/2026, ainda sem tag; a anterior é a `v1.0.15`, commit `b745bf6`).
-  Corrige as permanências duplicadas na réplica.
-  - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-1.0.16-atualizacao.zip` (só programas e
-    interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-1.0.16-win-x64.zip` (instalação completa).
+- **Versão atual do coletor: 1.0.17** (13/12/2026, na `main` pelo merge `9bbc5a4`, ainda sem tag; a última tag é a `v1.0.15`).
+  Overlay com texto livre, alarme e tempo das docas. Inclui a 1.0.16, que corrige as permanências duplicadas na réplica.
+  - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-1.0.17-atualizacao.zip` (só programas e
+    interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-1.0.17-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. A 1.0.15 traz
-    migrações do banco local (`PeopleOverlay`, `OverlayManualReset`).
+    migrações do banco local (`PeopleOverlay`, `OverlayManualReset`); a 1.0.16 e a 1.0.17 não trazem nenhuma.
+  - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
+    Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
   - Teste: Windows DESKTOP-MB82VKE, **1.0.16** (desde 13/12/2026), docas (D01).
@@ -65,16 +67,25 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   ao `collector_id` à mão em `org.collector_logins`.
 - Coletor reinstalado com banco novo muda o `collector_id`: é preciso atribuí-lo de novo ao site.
 
-## Overlay de contagem de pessoas (coletor 1.0.15)
+## Overlay no vídeo das câmeras (coletor 1.0.17)
 
-- Escreve entradas, saídas e total no vídeo das câmeras. Usa só o banco local, sem internet nem Supabase. Vem **desligado**.
-- As regras de cruzamento de linha que contam entrada e saída são escolhidas por câmera (o nome só sugere o sentido).
-  Uma câmera pode mostrar o **resumo do site**.
-- O usuário da câmera precisa do perfil **Operador**. Usa os slots de texto dinâmico `#D1` a `#D6` e não sobrescreve
-  textos que não criou.
-- A contagem recomeça no horário configurado (padrão 00:00 de Brasília). **Zerar agora** zera todas as câmeras.
+- Cada câmera tem um texto livre (até 500 caracteres), com campos opcionais. Usa só o banco local, sem internet nem
+  Supabase. Vem **desligado**. Uma câmera pode mostrar também o **resumo do site**.
+- **Campos:**
+  - `{entradas}`, `{saidas}`, `{total}`: contagem de pessoas. Só estes exigem regra de cruzamento de linha, escolhida por
+    câmera (o nome só sugere o sentido).
+  - `{alarme:D01}`: situação da doca. `{tempo:D01}`: tempo desde a entrada, em minutos (`41 min`, `1 h 11 min`).
+    A doca precisa de cenário vinculado e pode aparecer em qualquer câmera.
+- **Nomes dos alarmes** (`Overlay:DockLevelTexts`): LIVRE, EM USO (Amarelo), EM ATENÇÃO (Laranja), ATRASADO (Vermelho),
+  ATRASADO CRÍTICO (Roxo), SEM DADOS e DESATIVADA. As faixas são as de `DockStays`; abaixo de 30 s aparece LIVRE.
+- A situação das docas é recalculada a cada 10 s. Depois de uma interrupção com veículo, fica SEM DADOS até nova leitura.
+- O usuário da câmera precisa do perfil **Operador**. Cada campo diferente usa um slot de texto dinâmico, em sequência a
+  partir do primeiro escolhido (padrão `#D1` na câmera e `#D4` no resumo, até `#D16`). Não sobrescreve textos que não criou.
+- A contagem recomeça no horário configurado (padrão 00:00 de Brasília). **Zerar agora** zera todas as câmeras. Zerar o
+  contador na própria câmera não zera o overlay.
 - Sem coleta por mais de 30 s: `SEM DADOS`. Configuração em `Overlay:*` no `appsettings.json`.
-- Testado só com câmera simulada: **câmera real não validada**.
+- A contagem de pessoas já apareceu no vídeo de uma câmera real (12/12/2026). Alarme e tempo das docas e texto livre:
+  **testados só com câmera simulada**.
 
 ## Regras de negócio
 
@@ -125,13 +136,15 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 13/12/2026)
 
-**Coletor 1.0.16**
-1. DESKTOP-MB82VKE (teste) já está na 1.0.16, online e replicando. Falta conferir a interface e as migrações
+**Coletor 1.0.17**
+1. Atualizar o DESKTOP-MB82VKE (teste) de 1.0.16 para 1.0.17 e conferir a interface, a réplica e as migrações
    do banco local. Só depois atualizar o cliente.
-2. Cliente com contagem de pessoas (1.0.9 → 1.0.16): cadastrar cliente e site em `org`, ligar o coletor ao site,
+2. Cliente com contagem de pessoas (1.0.9 → 1.0.17): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
-3. Validar o overlay numa câmera real (perfil Operador, slots `#D1` a `#D6`).
+3. Validar numa câmera real o alarme e o tempo da D01, e se o texto volta depois de reiniciar a câmera.
 4. Avaliar o acesso restrito para o coletor do cliente: hoje ele provavelmente usa o usuário administrador do banco.
+- `scripts/install-service.ps1` deve falhar no PowerShell 5.1: `AutomaticDelayedStart` só existe no PowerShell 7.
+  Até corrigir, criar o serviço com `New-Service ... -StartupType Automatic`.
 
 **Painel e Supabase**
 5. Lovable fase 1 (`docs/lovable-fase1-sites.md`): enviada; conferir o resultado e se o painel sem login ficou idêntico.
@@ -160,7 +173,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - Indicadores de eficiência aplicados no Supabase, com o relatório semanal agendado. Página `/indicadores` criada no Lovable.
 - Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
 - Separação por cliente e site e contagem de pessoas aplicadas no Supabase Docas.
-- Coletor 1.0.15 na `main` (tag `v1.0.15`), com o Mac e a nuvem sincronizados.
+- Coletor 1.0.17 na `main`, com a 1.0.16 incluída.
 
 ## Cuidados
 
