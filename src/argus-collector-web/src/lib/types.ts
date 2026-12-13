@@ -351,5 +351,5 @@ export type OverlayCamera = {
 };
 export type OverlayOverview = {
   enabled: boolean; resetTime: string; periodStartUtc: string; entries: number; exits: number; total: number;
-  cameras: OverlayCamera[]; summaryCameraId: number | null; summary: OverlayView;
+  cameras: OverlayCamera[]; summaryCameraId: number | null; summary: OverlayView; docks: string[];
 };

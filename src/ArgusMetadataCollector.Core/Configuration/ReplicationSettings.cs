@@ -13,6 +13,7 @@ public class ReplicationSettings
     public int MaxBatchesPerCycle { get; set; } = 20;
 
     /// <summary>Janela recalculada das permanências e dos alertas, em horas. Padrão: 12.</summary>
+    /// <remarks>A doca ocupada no início da janela é recalculada desde a entrada (ver <c>ReplicaStayTracker</c>).</remarks>
     public int RecentWindowHours { get; set; } = 12;
 
     /// <summary>Tempo máximo de cada comando no banco remoto, em segundos. Padrão: 60.</summary>

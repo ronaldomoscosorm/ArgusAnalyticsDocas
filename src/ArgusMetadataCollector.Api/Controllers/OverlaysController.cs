@@ -9,7 +9,7 @@ using Swashbuckle.AspNetCore.Annotations;
 
 namespace RMTecnologia.ArgusMetadataCollector.Api.Controllers;
 
-/// <summary>Contagem de pessoas escrita no vídeo das câmeras.</summary>
+/// <summary>Contagem de pessoas, situação das docas e textos livres escritos no vídeo das câmeras.</summary>
 [ApiController]
 [Route("api/overlays")]
 [ApiExplorerSettings(GroupName = "overlays")]
@@ -69,7 +69,9 @@ public class OverlaysController : BaseApiController
     }
 
     [HttpPut("cameras/{cameraId:int}")]
-    [SwaggerOperation(Summary = "Define as regras contadas e o texto da câmera", OperationId = "UpdateCameraOverlay")]
+    [SwaggerOperation(Summary = "Define as regras contadas e o texto da câmera",
+        Description = "O texto é livre. Campos: `{entradas}`, `{saidas}`, `{total}`, `{alarme:DOCA}` (livre, em uso, em atenção, atrasado, atrasado crítico, sem dados) e `{tempo:DOCA}`. As regras só são exigidas quando o texto exibe a contagem.",
+        OperationId = "UpdateCameraOverlay")]
     [ProducesResponseType(typeof(ApiResponse<OverlayOverview>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]

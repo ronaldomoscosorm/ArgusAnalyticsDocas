@@ -135,6 +135,43 @@ public class ReplicationTests
         Assert.Equal(9, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
     }
 
+    /// <summary>Mesma variável ARGUS_TEST_PG: permanências mais longas que a janela recalculada continuam em uma linha só até o fechamento.</summary>
+    [Fact]
+    public async Task Stays_longer_than_the_recalculated_window_keep_a_single_row_in_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using (var conn = new NpgsqlConnection(cs))
+        {
+            await conn.OpenAsync();
+            await new NpgsqlCommand("drop schema if exists argus cascade", conn).ExecuteNonQueryAsync();
+        }
+
+        await using var yard = await LongStayYard.CreateAsync();
+        for (var minutes = 60; minutes <= 30 * 60; minutes += 30)
+        {
+            yard.Time.Now = yard.T0.AddMinutes(minutes);
+            await using var scope = yard.Db.Scope();
+            var replication = scope.ServiceProvider.GetRequiredService<IReplicationService>();
+            if (minutes == 60)
+            {
+                await replication.UpdateAsync(true, cs, null, false);
+                Assert.True((await replication.TestAsync()).Success);
+            }
+            Assert.True(await replication.RunOnceAsync() is not null, (await replication.GetStatusAsync()).LastError);
+        }
+
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        var rows = new List<string>();
+        await using var reader = await new NpgsqlCommand(
+            "select dock_code, round(duration_seconds)::int, end_status, drops_merged from argus.dock_stays order by dock_code, start_utc", check).ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add($"{reader.GetString(0)} {reader.GetInt32(1)} {reader.GetString(2)} {reader.GetInt32(3)}");
+        Assert.Equal(LongStayYard.Expected, rows);
+    }
+
     /// <summary>Com acesso restrito (docs/acesso-coletor-restrito.sql): defina ARGUS_TEST_PG_RESTRICTED. O banco deve ter dados de outro coletor.</summary>
     [Fact]
     public async Task Restricted_access_replicates_only_its_own_collector()

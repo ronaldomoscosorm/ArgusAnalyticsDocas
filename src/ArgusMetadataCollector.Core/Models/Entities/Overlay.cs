@@ -25,7 +25,7 @@ public class CameraOverlay
     public OverlayKind Kind { get; set; }
     public bool Enabled { get; set; }
 
-    /// <summary>Texto com <c>{entradas}</c>, <c>{saidas}</c> e <c>{total}</c>.</summary>
+    /// <summary>Texto livre, com os campos opcionais <c>{entradas}</c>, <c>{saidas}</c>, <c>{total}</c>, <c>{alarme:DOCA}</c> e <c>{tempo:DOCA}</c>.</summary>
     public string Template { get; set; } = string.Empty;
 
     public string Position { get; set; } = "topLeft";
@@ -36,7 +36,7 @@ public class CameraOverlay
     public string TextColor { get; set; } = "white";
     public string BackgroundColor { get; set; } = "semiTransparent";
 
-    /// <summary>Primeiro dos três slots de texto dinâmico (#D1 a #D16) usados.</summary>
+    /// <summary>Primeiro slot de texto dinâmico (#D1 a #D16); cada campo diferente do texto usa um, em sequência.</summary>
     public int FirstSlot { get; set; }
 
     /// <summary>Identificador na câmera; pode mudar quando ela reinicia.</summary>

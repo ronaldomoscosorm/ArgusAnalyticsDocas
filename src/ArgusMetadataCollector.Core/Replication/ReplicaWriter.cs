@@ -158,12 +158,17 @@ public sealed class ReplicaWriter
             P("recipients", notifications.Select(x => x.Recipients).ToArray()), P("error", notifications.Select(x => x.LastError).ToArray()));
 
     /// <summary>
-    /// Substitui as permanências que começam a partir de <paramref name="fromUtc"/> pelo cálculo atual: as abertas são atualizadas
-    /// e as que deixaram de existir (ocupação curta que não passou da duração mínima) são removidas.
+    /// Substitui as permanências que começam a partir do início do ciclo (ou da entrada da que está em andamento na doca) pelo cálculo
+    /// atual: as abertas são atualizadas e as que deixaram de existir (ocupação curta que não passou da duração mínima) são removidas.
     /// </summary>
-    public Task ReplaceStaysAsync(DateTime fromUtc, IReadOnlyList<DockStay> stays, DockStayParameters parameters, DateTime nowUtc, CancellationToken cancellationToken) =>
-        ExecuteAsync("""
-            delete from argus.dock_stays d where d.collector_id = @c and d.start_utc >= @from
+    public Task ReplaceStaysAsync(ReplicaStayBatch batch, DateTime nowUtc, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(batch);
+        var stays = batch.Stays;
+        return ExecuteAsync("""
+            delete from argus.dock_stays d where d.collector_id = @c
+                and d.start_utc >= coalesce((select min(f.start) from unnest(@from_camera, @from_dock, @from_start) as f(camera, dock, start)
+                                             where f.camera = d.camera_id and f.dock = d.dock_code), @from)
                 and not exists (select 1 from unnest(@camera, @dock, @start) as k(camera, dock, start)
                                 where k.camera = d.camera_id and k.dock = d.dock_code and k.start = d.start_utc);
             insert into argus.dock_stays (collector_id, camera_id, dock_code, start_utc, end_utc, duration_seconds, level, end_status, start_uncertain,
@@ -176,12 +181,16 @@ public sealed class ReplicaWriter
                 longest_drop_seconds = excluded.longest_drop_seconds, gap_tolerance_seconds = excluded.gap_tolerance_seconds,
                 minimum_duration_seconds = excluded.minimum_duration_seconds, updated_at_utc = excluded.updated_at_utc
             """, cancellationToken,
-            P("from", Utc(fromUtc)), P("now", Utc(nowUtc)), P("tolerance", parameters.GapToleranceSeconds), P("minimum", parameters.MinimumDurationSeconds),
+            P("from", Utc(batch.FromUtc)), P("now", Utc(nowUtc)), P("tolerance", batch.Parameters.GapToleranceSeconds),
+            P("minimum", batch.Parameters.MinimumDurationSeconds),
+            P("from_camera", batch.Docks.Select(x => x.CameraId).ToArray()), P("from_dock", batch.Docks.Select(x => x.DockCode).ToArray()),
+            P("from_start", batch.Docks.Select(x => Utc(x.FromUtc)).ToArray()),
             P("camera", stays.Select(x => x.CameraId).ToArray()), P("dock", stays.Select(x => x.DockCode).ToArray()),
             P("start", stays.Select(x => Utc(x.StartUtc)).ToArray()), P("end", stays.Select(x => Utc(x.EndUtc)).ToArray()),
             P("duration", stays.Select(x => x.DurationSeconds).ToArray()), P("level", stays.Select(x => x.Level).ToArray()),
             P("end_status", stays.Select(x => x.End.ToString()).ToArray()), P("uncertain", stays.Select(x => x.StartUncertain).ToArray()),
             P("drops", stays.Select(x => x.DropsMerged).ToArray()), P("longest", stays.Select(x => x.LongestDropSeconds).ToArray()));
+    }
 
     private async Task ExecuteAsync(string sql, CancellationToken cancellationToken, params NpgsqlParameter[] parameters)
     {

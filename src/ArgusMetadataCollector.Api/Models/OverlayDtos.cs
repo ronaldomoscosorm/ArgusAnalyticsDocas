@@ -16,7 +16,7 @@ public sealed class UpdateOverlayRequest
 /// <summary>Texto e aparência de um overlay.</summary>
 public class OverlayOptionsRequest
 {
-    /// <summary>Texto com os campos {entradas}, {saidas} e {total}.</summary>
+    /// <summary>Texto livre, com até 500 caracteres. Campos opcionais: {entradas}, {saidas}, {total}, {alarme:DOCA} e {tempo:DOCA}.</summary>
     public string Template { get; set; } = string.Empty;
 
     /// <summary>topLeft, top, topRight, bottomLeft, bottom ou bottomRight.</summary>
@@ -31,7 +31,7 @@ public class OverlayOptionsRequest
     /// <summary>Mesmas opções de <see cref="TextColor"/>.</summary>
     public string BackgroundColor { get; set; } = "semiTransparent";
 
-    /// <summary>Primeiro dos três slots de texto dinâmico usados (1 a 14).</summary>
+    /// <summary>Primeiro slot de texto dinâmico (1 a 16). Cada campo diferente do texto usa um, em sequência.</summary>
     public int FirstSlot { get; set; } = 1;
 
     internal OverlayOptions ToOptions(bool enabled) => new(enabled, Template, Position, FontSize, TextColor, BackgroundColor, FirstSlot);
@@ -40,10 +40,10 @@ public class OverlayOptionsRequest
 /// <summary>Overlay de uma câmera e regras contadas.</summary>
 public sealed class UpdateCameraOverlayRequest : OverlayOptionsRequest
 {
-    /// <summary>Exibe a contagem no vídeo desta câmera. Desligado, as regras continuam somadas no resumo.</summary>
+    /// <summary>Exibe o texto no vídeo desta câmera. Desligado, as regras continuam somadas no resumo.</summary>
     public bool Enabled { get; set; }
 
-    /// <summary>Regras de cruzamento de linha contadas.</summary>
+    /// <summary>Regras de cruzamento de linha contadas; obrigatórias só quando o texto exibe a contagem.</summary>
     public List<CounterRuleRequest> Counters { get; set; } = new();
 }
 
