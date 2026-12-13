@@ -30,7 +30,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     migrações do banco local (`PeopleOverlay`, `OverlayManualReset`).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
-  - Teste: Windows DESKTOP-MB82VKE, **1.0.9**, docas (D01).
+  - Teste: Windows DESKTOP-MB82VKE, **1.0.16** (desde 13/12/2026), docas (D01).
   - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
     não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
 - **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
@@ -55,9 +55,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `contagem-pessoas.sql` | Esquema `people`: linhas de contagem (IN/OUT), passagens processadas por pg_cron a cada minuto. Views `v_people_today` e `v_people_hourly`, só com login | **Aplicado** |
 | `acesso-coletor-restrito.sql` | Usuário de banco por coletor, que só grava os próprios dados (coletor 1.0.12+) | Não confirmado |
 | `permissoes-docas-site.sql` | `v_my_sites` (quem pode editar) e `set_dock_enabled` (ativar/desativar doca por site) | **Não aplicado**; testado em Postgres local |
-| `permanencias-suspeitas.sql` | Junta pedaços e duplicatas da mesma permanência (até 60 s), separa as menores que 10 min para análise e corrige a ocupação de horas vazias | **Não aplicado**; testado em Postgres local com os dados reais |
+| `permanencias-suspeitas.sql` | Junta pedaços e duplicatas da mesma permanência (até 60 s), separa as menores que 10 min para análise e corrige a ocupação de horas vazias | **Aplicado** em 13/12/2026 |
 
-- Depois de aplicar `permanencias-suspeitas.sql`, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
+- Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
 - **Não rode de novo** `lovable-supabase-anon.sql` nem o SQL de `lovable-supabase.md`: eles devolvem o acesso a todos os clientes.
 - O mesmo código de doca (D01) pode existir em sites diferentes: a doca é identificada por `collector_id + dock_code`.
 - O site criado pelo script de separação tem nomes provisórios (`CLIENTE-DOCAS` / `SITE-DOCAS`).
@@ -123,11 +123,11 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 12/12/2026)
+## Pendências (atualizado em 13/12/2026)
 
 **Coletor 1.0.16**
-1. Atualizar o DESKTOP-MB82VKE (teste) de 1.0.9 para 1.0.16 e conferir que a interface, a réplica e as migrações
-   do banco local funcionam. Só depois atualizar o cliente.
+1. DESKTOP-MB82VKE (teste) já está na 1.0.16, online e replicando. Falta conferir a interface e as migrações
+   do banco local. Só depois atualizar o cliente.
 2. Cliente com contagem de pessoas (1.0.9 → 1.0.16): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
 3. Validar o overlay numa câmera real (perfil Operador, slots `#D1` a `#D6`).
@@ -143,7 +143,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 **Coletor e câmera de teste (DESKTOP-MB82VKE)**
 - **Permanências duplicadas na réplica:** até a versão 1.0.15, a permanência que cruzava a janela de 12 h era regravada com outra entrada
   e a original podia ficar `Open`. Corrigido em `ReplicaStayTracker` (recalcula a doca desde a
-  entrada, 1.0.16), **ainda não instalado**. As duplicatas já gravadas continuam no banco; `permanencias-suspeitas.sql` as une na leitura.
+  entrada, 1.0.16), instalado em 13/12/2026. Falta confirmar em uso real uma permanência de mais de 12 h em um único registro. As duplicatas já gravadas continuam no banco; `permanencias-suspeitas.sql` as une na leitura.
 10. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
 11. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
 12. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
