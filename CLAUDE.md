@@ -58,6 +58,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `acesso-coletor-restrito.sql` | Usuário de banco por coletor, que só grava os próprios dados (coletor 1.0.12+) | Não confirmado |
 | `permissoes-docas-site.sql` | `v_my_sites` (quem pode editar) e `set_dock_enabled` (ativar/desativar doca por site) | **Não aplicado**; testado em Postgres local |
 | `permanencias-suspeitas.sql` | Junta pedaços e duplicatas da mesma permanência (até 60 s), separa as menores que 10 min para análise e corrige a ocupação de horas vazias | **Aplicado** em 13/12/2026 |
+| `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
 - **Não rode de novo** `lovable-supabase-anon.sql` nem o SQL de `lovable-supabase.md`: eles devolvem o acesso a todos os clientes.

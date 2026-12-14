@@ -3,7 +3,7 @@
 -- inclusive os pedaços e as duplicatas gravadas pelo coletor.
 -- Rodar no SQL Editor, como postgres.
 --
--- As colunas analysis e counts ficam em v_dock_stays com valor fixo, porque o
+-- As colunas analysis, counts e reviewed ficam em v_dock_stays com valor fixo, porque o
 -- Postgres não remove colunas de uma view em uso. O painel trata isso como "sem regra".
 -- As tabelas org.stay_rules e org.stay_reviews são mantidas, para não perder as decisões.
 -- =====================================================================
@@ -35,7 +35,8 @@ select s.collector_id,
        s.minimum_duration_seconds,
        s.updated_at_utc,
        'normal'::text as analysis,
-       true as counts
+       true as counts,
+       false as reviewed
 from argus.dock_stays s
 left join argus.cameras c on c.collector_id = s.collector_id and c.id = s.camera_id
 where s.collector_id = any ((select org.visible_collectors())::uuid[]);

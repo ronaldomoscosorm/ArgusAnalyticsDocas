@@ -10,10 +10,10 @@
 --   A permanência unida vai da primeira entrada à última saída, e a cor é recalculada.
 --
 -- Depois aplica a regra, por site (tempo mínimo padrão: 10 minutos):
---   * Permanência menor que o mínimo: suspeita. Fica fora das estatísticas até alguém decidir.
+--   * Encerrada abaixo do mínimo: não é caminhão, automaticamente. Fica fora das estatísticas; alguém pode corrigir.
 --   * Marcada como caminhão: entra nas estatísticas, qualquer que seja a duração.
 --   * Marcada como não caminhão: fica fora, qualquer que seja a duração.
---   * Em andamento abaixo do mínimo: só entra quando passar do mínimo.
+--   * Em andamento abaixo do mínimo: suspeita. Ao atingir o mínimo, passa a contar sozinha.
 -- A regra vale para todo o histórico e muda os indicadores já exibidos.
 --
 -- Quem decide e quem muda o mínimo: usuário logado com can_edit no site. Visitante só lê.
@@ -114,8 +114,9 @@ grant select on org.v_stays_merged to anon, authenticated;
 
 -- ---------------------------------------------------------------------
 -- 3. v_dock_stays: mesmas colunas, mais a classificação no fim
---    analysis: normal | suspect | in_progress | truck | not_truck
+--    analysis: normal | suspect | truck | not_truck
 --    counts:   entra nas estatísticas
+--    reviewed: a classificação foi decidida por uma pessoa (falso = regra do tempo)
 -- ---------------------------------------------------------------------
 create or replace view public.v_dock_stays with (security_invoker = true) as
 select s.collector_id,
@@ -135,10 +136,11 @@ select s.collector_id,
        s.updated_at_utc,
        case when rv.decision is not null then rv.decision
             when round(s.duration_seconds) >= s.min_seconds then 'normal'
-            when s.end_status = 'Open' then 'in_progress'
-            else 'suspect' end as analysis,
+            when s.end_status = 'Open' then 'suspect'
+            else 'not_truck' end as analysis,
        case when rv.decision is not null then rv.decision = 'truck'
-            else round(s.duration_seconds) >= s.min_seconds end as counts
+            else round(s.duration_seconds) >= s.min_seconds end as counts,
+       rv.decision is not null as reviewed
 from org.v_stays_merged s
 left join argus.cameras c on c.collector_id = s.collector_id and c.id = s.camera_id
 -- A decisão pode ter sido dada a qualquer pedaço, antes de ele ser unido: vale a última
