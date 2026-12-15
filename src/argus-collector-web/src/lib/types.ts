@@ -360,6 +360,8 @@ export type SignalOptions = {
 export type DockSignalView = {
   dockCode: string; situation: string; options: SignalOptions | null; deviceName: string | null; desiredProfile: string | null;
   appliedProfile: string | null; appliedAtUtc: string | null; state: "Disabled" | "Pending" | "Updated" | "Failed"; lastError: string | null; nextAttemptUtc: string | null;
+  demo: SignalDemo | null;
 };
+export type SignalDemo = { profile: string; step: number; steps: number; profiles: string[]; endsAtUtc: string };
 export type SignalDevice = { cameraId: number; name: string; host: string };
 export type SignalOverview = { docks: DockSignalView[]; devices: SignalDevice[]; levels: string[] };

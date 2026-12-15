@@ -83,6 +83,36 @@ public class SignalsController : BaseApiController
         }
     }
 
+    [HttpPost("docks/{dockCode}/demo")]
+    [SwaggerOperation(Summary = "Inicia o teste de cores",
+        Description = "Acende em sequência cada perfil configurado (livre, faixas e sem dados), `Signals:DemoStepSeconds` cada, e volta à cor real. `demo` em GET mostra o perfil que deve estar aceso. Não altera faixas, permanências nem a réplica. 502 quando o aparelho recusa, não responde ou não tem algum perfil.",
+        OperationId = "StartSignalDemo")]
+    [ProducesResponseType(typeof(ApiResponse<SignalOverview>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> StartDemoAsync([SwaggerParameter("Doca", Required = true)] string dockCode, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("POST /api/signals/docks/{Dock}/demo | TraceId={TraceId}", dockCode, CurrentTraceId);
+        try
+        {
+            return Ok(Success(await _signals.StartDemoAsync(dockCode, cancellationToken), "Teste de cores iniciado; confira cada cor no aparelho."));
+        }
+        catch (SignalException ex)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, Failure<object>(ex.Message));
+        }
+    }
+
+    [HttpDelete("docks/{dockCode}/demo")]
+    [SwaggerOperation(Summary = "Interrompe o teste de cores", Description = "A doca volta à cor real no próximo ciclo.", OperationId = "StopSignalDemo")]
+    [ProducesResponseType(typeof(ApiResponse<SignalOverview>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> StopDemoAsync([SwaggerParameter("Doca", Required = true)] string dockCode, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("DELETE /api/signals/docks/{Dock}/demo | TraceId={TraceId}", dockCode, CurrentTraceId);
+        return Ok(Success(await _signals.StopDemoAsync(dockCode, cancellationToken), "Teste de cores interrompido."));
+    }
+
     [HttpPost("docks/{dockCode}/test")]
     [SwaggerOperation(Summary = "Testa o sinalizador da doca",
         Description = "Confere se todos os perfis configurados existem no aparelho e, ligado, acende a cor atual na hora. 502 quando o aparelho recusa, não responde ou não tem algum perfil.",

@@ -253,6 +253,60 @@ public class SignalTests
     }
 
     [Fact]
+    public async Task Color_test_lights_each_profile_in_turn_and_returns_to_the_real_color()
+    {
+        await using var site = await Site.StartAsync();
+        site.Device.SirenProfiles.Add("Branco piscando");
+        await site.ConfigureAsync(noData: "Branco piscando");
+        await site.DockAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.ExpectLitAsync("Amarelo fixo");
+
+        var started = await site.UseAsync(s => s.StartDemoAsync("d01"));
+        var demo = Assert.Single(started.Docks).Demo!;
+        Assert.Equal(new[] { "Verde fixo", "Amarelo fixo", "Laranja fixo", "Vermelho fixo", "Roxo fixo", "Branco piscando" }, demo.Profiles);
+        Assert.Equal(("Verde fixo", 1, 6), (demo.Profile, demo.Step, demo.Steps));
+        Assert.Equal(new[] { "Verde fixo" }, site.Device.ActiveProfiles);   // Primeira cor acesa já no início.
+
+        foreach (var (profile, step) in new[] { ("Amarelo fixo", 2), ("Laranja fixo", 3), ("Vermelho fixo", 4), ("Roxo fixo", 5), ("Branco piscando", 6) })
+        {
+            site.Time.Now += TimeSpan.FromSeconds(5);
+            await site.ExpectLitAsync(profile);
+            Assert.Equal(step, Assert.Single((await site.GetAsync()).Docks).Demo!.Step);
+        }
+
+        site.Time.Now += TimeSpan.FromSeconds(5);
+        await site.ExpectLitAsync("Amarelo fixo");                          // Fim do teste: cor real da doca.
+        var after = Assert.Single((await site.GetAsync()).Docks);
+        Assert.Null(after.Demo);
+        Assert.Equal(("Amarelo fixo", SignalState.Updated), (after.AppliedProfile, after.State));
+    }
+
+    [Fact]
+    public async Task Color_test_can_be_stopped_works_while_disabled_and_requires_every_profile()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(enabled: false);
+        await site.RunAsync();
+        Assert.Empty(site.Device.SirenCalls);
+
+        await site.UseAsync(s => s.StartDemoAsync("D01"));
+        Assert.Equal(new[] { "Verde fixo" }, site.Device.ActiveProfiles);
+        site.Time.Now += TimeSpan.FromSeconds(6);
+        await site.ExpectLitAsync("Amarelo fixo");
+
+        var stopped = await site.UseAsync(s => s.StopDemoAsync("D01"));
+        Assert.Null(Assert.Single(stopped.Docks).Demo);
+        Assert.Empty(site.Device.ActiveProfiles);                           // Desligado: volta a ficar apagado.
+        Assert.Equal(SignalState.Disabled, Assert.Single(stopped.Docks).State);
+
+        site.Device.SirenProfiles.Remove("Laranja fixo");
+        var ex = await Assert.ThrowsAsync<SignalException>(() => site.UseAsync(s => s.StartDemoAsync("D01")));
+        Assert.Contains("\"Laranja fixo\"", ex.Message);
+        Assert.Null(Assert.Single((await site.GetAsync()).Docks).Demo);
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => site.UseAsync(s => s.StartDemoAsync("D02")));
+    }
+
+    [Fact]
     public async Task Rejects_unknown_dock_device_and_level()
     {
         await using var site = await Site.StartAsync();

@@ -74,15 +74,17 @@ public class SignalService : ISignalService
             if (signal is null)
                 return new DockSignalView(code, SignalPlan.SituationOf(dock), null, null, null, null, null, SignalState.Disabled, null, null);
             var desired = SignalPlan.DesiredProfile(signal, dock);
+            var demo = DemoOf(signal.Id, now);
+            var effective = demo?.Profile ?? desired;
             var tracking = _runtime.Signals.GetValueOrDefault(signal.Id);
-            var relevant = signal.Enabled || signal.AppliedProfile is not null;
+            var relevant = signal.Enabled || signal.AppliedProfile is not null || demo is not null;
             var error = relevant ? tracking?.LastError : null;
             var state = error is not null ? SignalState.Failed
-                : !signal.Enabled && signal.AppliedProfile is null ? SignalState.Disabled
-                : signal.AppliedProfile == desired && tracking?.VerifiedAtUtc is not null ? SignalState.Updated
+                : !signal.Enabled && signal.AppliedProfile is null && demo is null ? SignalState.Disabled
+                : signal.AppliedProfile == effective && (effective is null || tracking?.VerifiedAtUtc is not null) ? SignalState.Updated
                 : SignalState.Pending;
             return new DockSignalView(code, SignalPlan.SituationOf(dock), OptionsOf(signal), cameras.FirstOrDefault(c => c.Id == signal.CameraId)?.Name,
-                desired, signal.AppliedProfile, signal.AppliedAtUtc, state, error, error is null ? null : tracking?.NextAttemptUtc);
+                desired, signal.AppliedProfile, signal.AppliedAtUtc, state, error, error is null ? null : tracking?.NextAttemptUtc, demo);
         }).ToList(), cameras.Select(c => new SignalDevice(c.Id, c.Name, c.Host)).ToList(), Levels);
     }
 
@@ -138,6 +140,7 @@ public class SignalService : ISignalService
                 throw new BusinessRuleException($"Desligue o sinalizador da doca {code} e aguarde apagar antes de remover; senão a luz fica acesa no aparelho.");
             _db.DockSignals.Remove(signal);
             _runtime.Signals.TryRemove(signal.Id, out _);
+            _runtime.Demos.TryRemove(signal.Id, out _);
         }, cancellationToken);
         _logger.LogInformation("Sinalizador da doca {Dock} removido", code);
         return await GetAsync(cancellationToken);
@@ -165,11 +168,7 @@ public class SignalService : ISignalService
         var code = NormalizeDock(dockCode);
         var signal = await _db.DockSignals.AsNoTracking().FirstOrDefaultAsync(s => s.DockCode == code, cancellationToken)
             ?? throw new KeyNotFoundException($"A doca {code} não tem sinalizador.");
-        var available = await ListProfilesAsync(signal.CameraId, cancellationToken);
-        var missing = SignalPlan.ManagedProfiles(signal, Levels).Where(p => p != signal.AppliedProfile && !available.Contains(p, StringComparer.Ordinal)).ToList();
-        if (missing.Count > 0)
-            throw new SignalException($"O aparelho não tem o(s) perfil(is) {string.Join(", ", missing.Select(m => $"\"{m}\""))}. "
-                + $"Perfis no aparelho: {(available.Count == 0 ? "nenhum" : string.Join(", ", available))}.", needsAttention: true);
+        var available = await RequireProfilesAsync(signal, SignalPlan.ManagedProfiles(signal, Levels).Where(p => p != signal.AppliedProfile), cancellationToken);
         if (!signal.Enabled)
             return $"O aparelho respondeu e tem todos os perfis ({available.Count} no total). Nada foi aceso: o sinalizador está desligado.";
 
@@ -188,12 +187,51 @@ public class SignalService : ISignalService
     }
 
     /// <inheritdoc />
+    public async Task<SignalOverview> StartDemoAsync(string dockCode, CancellationToken cancellationToken = default)
+    {
+        var code = NormalizeDock(dockCode);
+        var signal = await _db.DockSignals.AsNoTracking().FirstOrDefaultAsync(s => s.DockCode == code, cancellationToken)
+            ?? throw new KeyNotFoundException($"A doca {code} não tem sinalizador.");
+        var profiles = SignalPlan.DemoProfiles(signal, Levels);
+        await RequireProfilesAsync(signal, profiles, cancellationToken);
+
+        var step = Math.Max(1, _settings.DemoStepSeconds);
+        _runtime.Demos[signal.Id] = new SignalRuntime.Demo(profiles, Now, step);
+        var tracking = _runtime.Signals.GetOrAdd(signal.Id, _ => new SignalRuntime.Tracking());
+        tracking.NextAttemptUtc = null;
+        tracking.VerifiedAtUtc = null;
+        _logger.LogInformation("Teste de cores no sinalizador da doca {Dock}: {Profiles}, {Step} s cada", code, string.Join(" → ", profiles), step);
+        await RunOnceAsync(cancellationToken);
+        return await GetAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<SignalOverview> StopDemoAsync(string dockCode, CancellationToken cancellationToken = default)
+    {
+        var code = NormalizeDock(dockCode);
+        var signal = await _db.DockSignals.AsNoTracking().FirstOrDefaultAsync(s => s.DockCode == code, cancellationToken)
+            ?? throw new KeyNotFoundException($"A doca {code} não tem sinalizador.");
+        if (_runtime.Demos.TryRemove(signal.Id, out _))
+        {
+            _logger.LogInformation("Teste de cores no sinalizador da doca {Dock} interrompido", code);
+            await RunOnceAsync(cancellationToken);
+        }
+        return await GetAsync(cancellationToken);
+    }
+
+    /// <inheritdoc />
     public async Task RunOnceAsync(CancellationToken cancellationToken = default)
     {
         await _runtime.Gate.WaitAsync(cancellationToken);
         try
         {
-            var signals = await _db.DockSignals.Where(s => s.Enabled || s.AppliedProfile != null).ToListAsync(cancellationToken);
+            var now = Now;
+            foreach (var (id, demo) in _runtime.Demos)
+                if (demo.StepAt(now) is null)
+                    _runtime.Demos.TryRemove(id, out _);
+            var demos = _runtime.Demos.Keys.ToHashSet();
+            var signals = (await _db.DockSignals.ToListAsync(cancellationToken))
+                .Where(s => s.Enabled || s.AppliedProfile != null || demos.Contains(s.Id)).ToList();
             if (signals.Count == 0)
                 return;
             var docks = signals.Any(s => s.Enabled)
@@ -205,7 +243,8 @@ public class SignalService : ISignalService
             foreach (var signal in signals)
             {
                 var tracking = _runtime.Signals.GetOrAdd(signal.Id, _ => new SignalRuntime.Tracking());
-                var item = new SignalWork(signal, SignalPlan.DesiredProfile(signal, docks.GetValueOrDefault(signal.DockCode)), tracking);
+                var desired = DemoOf(signal.Id, now)?.Profile ?? SignalPlan.DesiredProfile(signal, docks.GetValueOrDefault(signal.DockCode));
+                var item = new SignalWork(signal, desired, tracking);
                 if (!IsDue(item))
                     continue;
                 try
@@ -364,6 +403,22 @@ public class SignalService : ISignalService
             .Select(s => new { s.Id, s.CameraId }).ToListAsync(cancellationToken);
         return sessions.Where(s => _monitor.Get(s.Id) is { } live && (live.Connected || live.LastVerifiedAtUtc > limit || live.LastDocumentAtUtc > limit))
             .Select(s => s.CameraId).ToHashSet();
+    }
+
+    private SignalDemoView? DemoOf(int signalId, DateTime now) =>
+        _runtime.Demos.TryGetValue(signalId, out var demo) && demo.StepAt(now) is { } step
+            ? new SignalDemoView(demo.Profiles[step], step + 1, demo.Profiles.Count, demo.Profiles, demo.EndsAtUtc)
+            : null;
+
+    /// <summary>Lê os perfis do aparelho e recusa quando falta algum.</summary>
+    private async Task<IReadOnlyList<string>> RequireProfilesAsync(DockSignal signal, IEnumerable<string> required, CancellationToken cancellationToken)
+    {
+        var available = await ListProfilesAsync(signal.CameraId, cancellationToken);
+        var missing = required.Distinct(StringComparer.Ordinal).Where(p => !available.Contains(p, StringComparer.Ordinal)).ToList();
+        if (missing.Count > 0)
+            throw new SignalException($"O aparelho não tem o(s) perfil(is) {string.Join(", ", missing.Select(m => $"\"{m}\""))}. "
+                + $"Perfis no aparelho: {(available.Count == 0 ? "nenhum" : string.Join(", ", available))}.", needsAttention: true);
+        return available;
     }
 
     private static SignalOptions OptionsOf(DockSignal signal) =>

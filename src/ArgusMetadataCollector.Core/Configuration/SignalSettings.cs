@@ -15,6 +15,9 @@ public class SignalSettings
     /// <summary>Tempo sem conexão com a coleta da câmera da doca até ela ser tratada como sem dados (padrão 30 s).</summary>
     public int StaleAfterSeconds { get; set; } = 30;
 
+    /// <summary>Tempo de cada cor no teste de cores (padrão 5 s).</summary>
+    public int DemoStepSeconds { get; set; } = 5;
+
     /// <summary>Aparelhos atualizados ao mesmo tempo (padrão 10).</summary>
     public int MaxConcurrentDevices { get; set; } = 10;
 

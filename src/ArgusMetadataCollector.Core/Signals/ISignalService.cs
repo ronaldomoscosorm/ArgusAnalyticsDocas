@@ -24,6 +24,17 @@ public interface ISignalService
     /// <exception cref="SignalException">O aparelho recusou, não respondeu ou não tem algum perfil.</exception>
     Task<string> TestAsync(string dockCode, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Teste de cores: acende cada perfil configurado em sequência (<c>Signals:DemoStepSeconds</c> cada) e volta à cor real.
+    /// Vale com o sinalizador desligado; não altera faixas, permanências nem a réplica.
+    /// </summary>
+    /// <exception cref="SignalException">O aparelho recusou, não respondeu ou não tem algum perfil.</exception>
+    /// <exception cref="KeyNotFoundException">Doca sem sinalizador.</exception>
+    Task<SignalOverview> StartDemoAsync(string dockCode, CancellationToken cancellationToken = default);
+
+    /// <summary>Interrompe o teste de cores; a doca volta à cor real no próximo ciclo.</summary>
+    Task<SignalOverview> StopDemoAsync(string dockCode, CancellationToken cancellationToken = default);
+
     /// <summary>Executa um ciclo: envia só o que mudou e confere periodicamente. Falha em um aparelho não afeta os outros.</summary>
     Task RunOnceAsync(CancellationToken cancellationToken = default);
 }
@@ -59,8 +70,17 @@ public enum SignalState
 /// <param name="State">Situação no aparelho.</param>
 /// <param name="LastError">Falha atual.</param>
 /// <param name="NextAttemptUtc">Próxima tentativa após falha.</param>
+/// <param name="Demo">Teste de cores em andamento; nulo = nenhum.</param>
 public sealed record DockSignalView(string DockCode, string Situation, SignalOptions? Options, string? DeviceName, string? DesiredProfile,
-    string? AppliedProfile, DateTime? AppliedAtUtc, SignalState State, string? LastError, DateTime? NextAttemptUtc);
+    string? AppliedProfile, DateTime? AppliedAtUtc, SignalState State, string? LastError, DateTime? NextAttemptUtc, SignalDemoView? Demo = null);
+
+/// <summary>Teste de cores em andamento.</summary>
+/// <param name="Profile">Perfil que deve estar aceso agora.</param>
+/// <param name="Step">Passo atual, a partir de 1.</param>
+/// <param name="Steps">Total de perfis do teste.</param>
+/// <param name="Profiles">Perfis, na ordem do teste.</param>
+/// <param name="EndsAtUtc">Fim do teste; depois a doca volta à cor real.</param>
+public sealed record SignalDemoView(string Profile, int Step, int Steps, IReadOnlyList<string> Profiles, DateTime EndsAtUtc);
 
 /// <summary>Aparelho que pode ser escolhido.</summary>
 public sealed record SignalDevice(int CameraId, string Name, string Host);

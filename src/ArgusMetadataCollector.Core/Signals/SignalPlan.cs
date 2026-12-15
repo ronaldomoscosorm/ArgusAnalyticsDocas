@@ -61,6 +61,16 @@ public static class SignalPlan
         return set;
     }
 
+    /// <summary>Perfis do teste de cores, na ordem: livre, faixas e sem dados, sem repetir.</summary>
+    public static IReadOnlyList<string> DemoProfiles(DockSignal signal, IEnumerable<string> levels)
+    {
+        var list = new List<string> { signal.FreeProfile };
+        list.AddRange(levels.Select(l => LevelProfile(signal, l)));
+        if (Blank(signal.NoDataProfile) is { } noData)
+            list.Add(noData);
+        return list.Distinct(StringComparer.Ordinal).ToList();
+    }
+
     public static Dictionary<string, string> ParseLevels(string? json)
     {
         if (string.IsNullOrWhiteSpace(json))

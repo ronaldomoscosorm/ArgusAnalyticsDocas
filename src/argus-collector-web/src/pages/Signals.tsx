@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { Loader2, PlugZap, RefreshCw, Settings2, Trash2 } from "lucide-react";
+import { Loader2, Palette, PlugZap, RefreshCw, Settings2, Square, Trash2 } from "lucide-react";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -132,10 +132,21 @@ const SignalForm = ({ dock, overview, onClose }: { dock: DockSignalView; overvie
 /** Sinalizadores luminosos das docas (ex.: Axis D4200-VE). */
 const Signals = () => {
   const qc = useQueryClient();
-  const overview = useQuery({ queryKey: ["signals"], queryFn: collectorApi.signals, refetchInterval: 3000 });
+  const overview = useQuery({
+    queryKey: ["signals"], queryFn: collectorApi.signals,
+    refetchInterval: (q) => (q.state.data?.docks.some((d) => d.demo) ? 1000 : 3000),
+  });
   const [editing, setEditing] = useState<DockSignalView | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["signals"] });
   const test = useMutation({ mutationFn: collectorApi.testSignal, onSuccess: (r) => toast.success(r.message), onSettled: refresh });
+  const startDemo = useMutation({
+    mutationFn: collectorApi.startSignalDemo,
+    onSuccess: (r) => { toast.success(r.message); if (r.data) qc.setQueryData(["signals"], r.data); },
+  });
+  const stopDemo = useMutation({
+    mutationFn: collectorApi.stopSignalDemo,
+    onSuccess: (r) => { toast.success(r.message); if (r.data) qc.setQueryData(["signals"], r.data); },
+  });
   const remove = useMutation({
     mutationFn: collectorApi.removeSignal,
     onSuccess: (r) => { toast.success(r.message); if (r.data) qc.setQueryData(["signals"], r.data); },
@@ -159,7 +170,12 @@ const Signals = () => {
             </CardDescription>
           </CardHeader>
           <CardContent>
-            {(test.error || remove.error) && <div className="mb-4"><ErrorAlert error={test.error ?? remove.error} title={test.error ? "Teste do sinalizador falhou" : "Não foi removido"} /></div>}
+            {(test.error || startDemo.error || remove.error) && (
+              <div className="mb-4">
+                <ErrorAlert error={test.error ?? startDemo.error ?? remove.error}
+                  title={test.error ? "Teste do sinalizador falhou" : startDemo.error ? "Teste de cores não iniciado" : "Não foi removido"} />
+              </div>
+            )}
             <Table>
               <TableHeader>
                 <TableRow>
@@ -183,7 +199,14 @@ const Signals = () => {
                     </TableCell>
                     <TableCell>{d.options ? d.deviceName ?? `aparelho ${d.options.cameraId}` : <span className="text-muted-foreground">—</span>}</TableCell>
                     <TableCell>
-                      {d.options ? (
+                      {d.demo ? (
+                        <div className="space-y-1 rounded border border-dashed p-2 text-sm">
+                          <p className="text-xs font-medium uppercase text-muted-foreground">Teste de cores · {d.demo.step} de {d.demo.steps}</p>
+                          <p className="font-medium">Deve estar aceso: {d.demo.profile}</p>
+                          <p className="text-xs text-muted-foreground">{d.demo.profiles.map((p, i) => (i + 1 === d.demo!.step ? `[${p}]` : p)).join(" → ")}</p>
+                          <p className="text-xs text-muted-foreground">Volta à cor real às {formatUtcBR(d.demo.endsAtUtc)}.</p>
+                        </div>
+                      ) : d.options ? (
                         <div className="space-y-0.5 text-sm">
                           <p>{d.desiredProfile ?? <span className="text-muted-foreground">apagado</span>}</p>
                           {d.appliedProfile !== d.desiredProfile && (
@@ -204,6 +227,16 @@ const Signals = () => {
                     </TableCell>
                     <TableCell>
                       <div className="flex justify-end gap-2">
+                        {d.options && (d.demo ? (
+                          <Button size="sm" variant="outline" disabled={stopDemo.isPending} onClick={() => stopDemo.mutate(d.dockCode)}>
+                            <Square className="mr-1 h-4 w-4" />Parar teste
+                          </Button>
+                        ) : (
+                          <Button size="sm" variant="outline" disabled={startDemo.isPending} onClick={() => startDemo.mutate(d.dockCode)}
+                            title="Acende cada perfil configurado em sequência e volta à cor real">
+                            {startDemo.isPending && startDemo.variables === d.dockCode ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Palette className="mr-1 h-4 w-4" />}Testar cores
+                          </Button>
+                        ))}
                         {d.options && (
                           <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate(d.dockCode)}>
                             {test.isPending && test.variables === d.dockCode ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <PlugZap className="mr-1 h-4 w-4" />}Testar
