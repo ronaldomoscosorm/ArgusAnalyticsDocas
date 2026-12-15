@@ -4,6 +4,7 @@ using Microsoft.Extensions.Options;
 using RMTecnologia.ArgusMetadataCollector.Core.Capture;
 using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 using RMTecnologia.ArgusMetadataCollector.Core.Rtsp;
 using RMTecnologia.ArgusMetadataCollector.Core.Security;
@@ -37,7 +38,8 @@ public class CameraService : ICameraService
     }
 
     /// <inheritdoc />
-    public async Task<Camera> CreateAsync(string name, string host, int rtspPort, int httpsPort, CancellationToken cancellationToken = default)
+    public async Task<Camera> CreateAsync(string name, string host, int rtspPort, int httpsPort, DeviceKind kind = DeviceKind.Camera,
+        CancellationToken cancellationToken = default)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(name);
         ArgumentException.ThrowIfNullOrWhiteSpace(host);
@@ -54,12 +56,42 @@ public class CameraService : ICameraService
             Host = host.Trim(),
             RtspPort = rtspPort,
             HttpsPort = httpsPort,
+            Kind = Enum.IsDefined(kind) ? kind : throw new ArgumentException($"Tipo de aparelho inválido: {kind}."),
             CreatedAtUtc = _time.GetUtcNow().UtcDateTime
         };
         _db.Cameras.Add(camera);
         await _db.SaveChangesAsync(cancellationToken);
 
-        _logger.LogInformation("Câmera {CameraId} cadastrada: {Name} ({Host})", camera.Id, camera.Name, camera.Host);
+        _logger.LogInformation("Câmera {CameraId} cadastrada: {Name} ({Host}), tipo {Kind}", camera.Id, camera.Name, camera.Host, camera.Kind);
+        return camera;
+    }
+
+    /// <inheritdoc />
+    public async Task<Camera> SetKindAsync(int cameraId, DeviceKind kind, CancellationToken cancellationToken = default)
+    {
+        if (!Enum.IsDefined(kind))
+            throw new ArgumentException($"Tipo de aparelho inválido: {kind}.");
+        var camera = await _db.Cameras.SingleOrDefaultAsync(x => x.Id == cameraId, cancellationToken)
+            ?? throw new KeyNotFoundException($"Câmera {cameraId} não encontrada.");
+        if (camera.Kind == kind)
+            return camera;
+
+        if (kind == DeviceKind.Signal)
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            if (await _db.CaptureSessions.AnyAsync(x => x.CameraId == cameraId && x.State == CaptureSessionState.Running, cancellationToken))
+                throw new BusinessRuleException("Há coleta em andamento neste aparelho. Encerre a coleta antes de marcá-lo como sinalizador.");
+            if (await _db.DockMappings.Where(x => x.CameraId == cameraId && (x.ValidToUtc == null || x.ValidToUtc > now)).Select(x => x.DockCode).FirstOrDefaultAsync(cancellationToken) is { } dock)
+                throw new BusinessRuleException($"O aparelho tem vínculo vigente com a doca {dock}. Encerre o vínculo na tela Docas antes de marcá-lo como sinalizador.");
+            if (await _db.CameraOverlays.AnyAsync(x => x.CameraId == cameraId && x.Enabled, cancellationToken) || await _db.PeopleCounters.AnyAsync(x => x.CameraId == cameraId, cancellationToken))
+                throw new BusinessRuleException("O aparelho tem overlay ou regras de contagem. Desligue-os na tela Overlay antes de marcá-lo como sinalizador.");
+        }
+        else if (await _db.DockSignals.Where(x => x.CameraId == cameraId).Select(x => x.DockCode).ToListAsync(cancellationToken) is { Count: > 0 } docks)
+            throw new BusinessRuleException($"O aparelho é o sinalizador da(s) doca(s) {string.Join(", ", docks)}. Troque o aparelho ou remova o sinalizador na tela Sinalizadores.");
+
+        camera.Kind = kind;
+        await _db.SaveChangesAsync(cancellationToken);
+        _logger.LogInformation("Aparelho {CameraId} ({Name}) passou a ser {Kind}", camera.Id, camera.Name, kind);
         return camera;
     }
 
@@ -80,8 +112,11 @@ public class CameraService : ICameraService
     {
         var camera = await _db.Cameras.AsNoTracking().SingleOrDefaultAsync(x => x.Id == cameraId, cancellationToken)
             ?? throw new KeyNotFoundException($"Câmera {cameraId} não encontrada.");
-        var credential = await _credentials.GetAsync(cameraId, cancellationToken);
         var uri = RtspUriBuilder.Build(camera, new CaptureOptions());
+        if (camera.Kind == DeviceKind.Signal)
+            return new CameraTestResult(uri.ToString(), TestStepStatus.NotTested, TestStepStatus.NotTested, TestStepStatus.NotTested,
+                "Não se aplica: sinalizador não tem coleta RTSP. Valem as etapas HTTPS.", Array.Empty<string>());
+        var credential = await _credentials.GetAsync(cameraId, cancellationToken);
 
         _logger.LogInformation("Testando RTSP da câmera {CameraId} em {Uri}", cameraId, uri);
 

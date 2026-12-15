@@ -37,6 +37,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<bool>("IgnoreCertificateValidation")
                         .HasColumnType("INTEGER");
 
+                    b.Property<int>("Kind")
+                        .HasColumnType("INTEGER");
+
                     b.Property<DateTime?>("LastConfirmedContactUtc")
                         .HasColumnType("TEXT");
 

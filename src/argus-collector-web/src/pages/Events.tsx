@@ -13,6 +13,7 @@ import { ExportDialog } from "@/components/events/ExportDialog";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatNumber } from "@/lib/dateBR";
 import type { EventFilters, PropertyOperation, TimeBasis } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const ALL = "__all";
 const PAGE_SIZE = 50;
@@ -31,7 +32,7 @@ const Events = () => {
   const applied = fromParams(params);
 
   const sessions = useQuery({ queryKey: ["sessions"], queryFn: collectorApi.sessions });
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
 
   const filters: EventFilters = {
     sessionId: applied.sessionId ? Number(applied.sessionId) : undefined,

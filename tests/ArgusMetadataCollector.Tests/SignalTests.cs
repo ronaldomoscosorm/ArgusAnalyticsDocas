@@ -8,6 +8,7 @@ using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 using RMTecnologia.ArgusMetadataCollector.Core.Security;
+using RMTecnologia.ArgusMetadataCollector.Core.Services;
 using RMTecnologia.ArgusMetadataCollector.Core.Signals;
 using RMTecnologia.ArgusMetadataCollector.Tests.Fakes;
 using Xunit;
@@ -36,24 +37,26 @@ public class SignalTests
         public FakeAxisHttpsCamera Camera { get; private set; } = null!;
         public int DeviceId { get; private set; }
         public FakeAxisHttpsCamera Device { get; private set; } = null!;
+        public List<FakeAxisHttpsCamera> Extra { get; } = new();
 
         public static async Task<Site> StartAsync()
         {
             var site = new Site();
             site.Db = await TestDatabase.CreateAsync(configure: s => s.AddSingleton<TimeProvider>(site.Time));
             (site.CameraId, site.Camera) = await site.AddAsync("Doca 1", session: true);
-            (site.DeviceId, site.Device) = await site.AddAsync("D4200 doca 1", session: false);
+            (site.DeviceId, site.Device) = await site.AddAsync("D4200 doca 1", session: false, DeviceKind.Signal);
             await using var scope = site.Db.Scope();
             await scope.ServiceProvider.GetRequiredService<IDockMappingService>().CreateAsync(site.CameraId, "1", "D01", Noon.AddDays(-1), null);
             return site;
         }
 
-        private async Task<(int, FakeAxisHttpsCamera)> AddAsync(string name, bool session)
+        public async Task<(int, FakeAxisHttpsCamera)> AddAsync(string name, bool session, DeviceKind kind = DeviceKind.Camera)
         {
             var device = await FakeAxisHttpsCamera.StartAsync(_certificate);
+            Extra.Add(device);
             await using var scope = Db.Scope();
             var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
-            var camera = new Camera { Name = name, Host = "127.0.0.1", RtspPort = 554, HttpsPort = device.Port, IgnoreCertificateValidation = true };
+            var camera = new Camera { Name = name, Host = "127.0.0.1", RtspPort = 554, HttpsPort = device.Port, IgnoreCertificateValidation = true, Kind = kind };
             ctx.Cameras.Add(camera);
             await ctx.SaveChangesAsync();
             await scope.ServiceProvider.GetRequiredService<ICredentialStore>().SetAsync(camera.Id, FakeAxisHttpsCamera.UserName, FakeAxisHttpsCamera.Password);
@@ -112,8 +115,8 @@ public class SignalTests
         public async ValueTask DisposeAsync()
         {
             await Db.DisposeAsync();
-            await Camera.DisposeAsync();
-            await Device.DisposeAsync();
+            foreach (var device in Extra)
+                await device.DisposeAsync();
             _certificate.Dispose();
         }
     }
@@ -322,6 +325,58 @@ public class SignalTests
         Assert.Equal(SignalState.Failed, view.State);
         Assert.Contains("não tem permissão para start", view.LastError);
         Assert.Equal(site.Time.Now.AddSeconds(60), view.NextAttemptUtc);
+    }
+
+    [Fact]
+    public async Task Signal_kind_keeps_the_device_out_of_camera_features()
+    {
+        await using var site = await Site.StartAsync();
+        await using var scope = site.Db.Scope();
+        var sp = scope.ServiceProvider;
+
+        // Sinalizador: sem coleta, sem vínculo de doca, fora do overlay e com o teste RTSP marcado como não aplicável.
+        await Assert.ThrowsAsync<BusinessRuleException>(() => sp.GetRequiredService<ICaptureSessionService>().StartAsync(new StartCaptureRequest
+        {
+            CameraId = site.DeviceId, Profile = "Operacional", DurationMode = CaptureDurationMode.Continuous
+        }));
+        await Assert.ThrowsAsync<BusinessRuleException>(() => sp.GetRequiredService<IDockMappingService>().CreateAsync(site.DeviceId, "1", "D02", Noon, null));
+        Assert.DoesNotContain((await sp.GetRequiredService<IOverlayService>().GetAsync()).Cameras, c => c.CameraId == site.DeviceId);
+        var rtsp = await sp.GetRequiredService<ICameraService>().TestRtspAsync(site.DeviceId);
+        Assert.Equal(TestStepStatus.NotTested, rtsp.Network);
+        Assert.Contains("Não se aplica", rtsp.Message);
+
+        // Só sinalizadores podem ser escolhidos; a câmera da doca não.
+        Assert.Equal(new[] { site.DeviceId }, (await site.GetAsync()).Devices.Select(d => d.CameraId));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            site.UseAsync(s => s.UpdateAsync("D01", new SignalOptions(site.CameraId, true, "Verde fixo", null, new Dictionary<string, string>()))));
+    }
+
+    [Fact]
+    public async Task Changing_the_kind_respects_what_the_device_is_used_for()
+    {
+        await using var site = await Site.StartAsync();
+        var (legacy, _) = await site.AddAsync("D4200 antigo", session: false);
+        await using var scope = site.Db.Scope();
+        var cameras = scope.ServiceProvider.GetRequiredService<ICameraService>();
+
+        // Câmera com coleta e vínculo de doca não vira sinalizador.
+        var ex = await Assert.ThrowsAsync<BusinessRuleException>(() => cameras.SetKindAsync(site.CameraId, DeviceKind.Signal));
+        Assert.Contains("coleta em andamento", ex.Message);
+
+        // Aparelho cadastrado como câmera e já usado em Sinalizadores continua aceito; virar sinalizador é permitido.
+        await using (var seed = site.Db.Scope())
+        {
+            var ctx = seed.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            ctx.DockSignals.Add(new DockSignal { DockCode = "D01", CameraId = legacy, Enabled = false, UpdatedAtUtc = Noon });
+            await ctx.SaveChangesAsync();
+        }
+        await site.UseAsync(s => s.UpdateAsync("D01", new SignalOptions(legacy, false, "Verde fixo", null, new Dictionary<string, string>())));
+        Assert.Equal(DeviceKind.Signal, (await cameras.SetKindAsync(legacy, DeviceKind.Signal)).Kind);
+
+        // Em uso por uma doca, não volta a ser câmera.
+        ex = await Assert.ThrowsAsync<BusinessRuleException>(() => cameras.SetKindAsync(legacy, DeviceKind.Camera));
+        Assert.Contains("D01", ex.Message);
+        Assert.Equal(DeviceKind.Signal, (await cameras.GetAsync(legacy))!.Kind);
     }
 
     [Fact]

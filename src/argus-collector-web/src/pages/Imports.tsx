@@ -11,6 +11,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { ErrorAlert, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import type { Camera } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const NONE = "__none";
 
@@ -86,7 +87,7 @@ const ImportCard = ({ kind, cameras }: { kind: Kind; cameras: Camera[] | undefin
 
 /** Importação de arquivos existentes para testes e análise histórica. */
 const Imports = () => {
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   return (
     <>
       <PageHeader title="Importação" description="Arquivos existentes ficam identificados como importação, com nome e hash preservados." />

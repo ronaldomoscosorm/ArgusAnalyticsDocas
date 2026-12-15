@@ -1,3 +1,4 @@
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 
 namespace RMTecnologia.ArgusMetadataCollector.Core.Services;
@@ -5,7 +6,14 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Services;
 /// <summary>Cadastro e diagnóstico de câmeras.</summary>
 public interface ICameraService
 {
-    Task<Camera> CreateAsync(string name, string host, int rtspPort, int httpsPort, CancellationToken cancellationToken = default);
+    Task<Camera> CreateAsync(string name, string host, int rtspPort, int httpsPort, DeviceKind kind = DeviceKind.Camera, CancellationToken cancellationToken = default);
+
+    /// <summary>Muda o tipo do aparelho, mantendo credencial, certificado e configurações.</summary>
+    /// <exception cref="BusinessRuleException">
+    /// Para sinalizador: há coleta em andamento, vínculo de doca vigente ou overlay. Para câmera: o aparelho é usado em Sinalizadores.
+    /// </exception>
+    /// <exception cref="KeyNotFoundException">Aparelho inexistente.</exception>
+    Task<Camera> SetKindAsync(int cameraId, DeviceKind kind, CancellationToken cancellationToken = default);
     Task<IReadOnlyList<Camera>> ListAsync(CancellationToken cancellationToken = default);
     Task<Camera?> FindByNameAsync(string name, CancellationToken cancellationToken = default);
     Task<Camera?> GetAsync(int cameraId, CancellationToken cancellationToken = default);

@@ -12,8 +12,9 @@ export const collectorApi = {
   storage: () => data(apiGet<Storage>("/api/diagnostics/storage")),
 
   cameras: () => data(apiGet<Camera[]>("/api/cameras")),
-  createCamera: (body: { name: string; host: string; rtspPort: number; httpsPort: number }) =>
+  createCamera: (body: { name: string; host: string; rtspPort: number; httpsPort: number; kind: "Camera" | "Signal" }) =>
     data(apiSend<Camera>("POST", "/api/cameras", body)),
+  setCameraKind: (id: number, kind: "Camera" | "Signal") => apiSend<Camera>("PUT", `/api/cameras/${id}/kind`, { kind }),
   setCredential: (id: number, body: { userName: string; password: string }) =>
     data(apiSend<Camera>("PUT", `/api/cameras/${id}/credential`, body)),
   configureTls: (id: number, body: { trustedCertificatePem: string | null; removeTrustedCertificate: boolean; ignoreCertificateValidation: boolean }) =>

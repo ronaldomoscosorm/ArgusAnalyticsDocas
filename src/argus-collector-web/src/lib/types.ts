@@ -7,12 +7,14 @@ export type CaptureHealth = "Healthy" | "Degraded" | "Failed";
 export type PropertyOperation = "Absent" | "Initialized" | "Changed" | "Deleted" | "Unknown";
 export type TimeBasis = "Received" | "Camera";
 
+export type DeviceKind = "Camera" | "Signal";
 export type Camera = {
   id: number;
   name: string;
   host: string;
   rtspPort: number;
   httpsPort: number;
+  kind: DeviceKind;
   hasTrustedCertificate: boolean;
   trustedCertificateFingerprint: string | null;
   ignoreCertificateValidation: boolean;
@@ -365,3 +367,6 @@ export type DockSignalView = {
 export type SignalDemo = { profile: string; step: number; steps: number; profiles: string[]; endsAtUtc: string };
 export type SignalDevice = { cameraId: number; name: string; host: string };
 export type SignalOverview = { docks: DockSignalView[]; devices: SignalDevice[]; levels: string[] };
+
+/** Só câmeras de coleta; sinalizadores ficam de fora das listas de câmeras. */
+export const onlyCameras = (list: Camera[]) => list.filter((c) => c.kind !== "Signal");

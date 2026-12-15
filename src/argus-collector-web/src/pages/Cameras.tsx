@@ -5,7 +5,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { toast } from "sonner";
-import { KeyRound, ListTree, Loader2, Plus, ShieldAlert, ShieldCheck, Stethoscope } from "lucide-react";
+import { KeyRound, Lightbulb, ListTree, Loader2, Plus, ShieldAlert, ShieldCheck, Stethoscope, Video } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -14,6 +14,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Separator } from "@/components/ui/separator";
 import { Label } from "@/components/ui/label";
+import { Badge } from "@/components/ui/badge";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { StepBadge } from "@/components/common/StatusBadges";
@@ -26,6 +28,7 @@ const cameraSchema = z.object({
   host: z.string().trim().min(1, "Informe o host ou IP.").max(255),
   rtspPort: z.coerce.number().int().min(1).max(65535),
   httpsPort: z.coerce.number().int().min(1).max(65535),
+  kind: z.enum(["Camera", "Signal"]),
 });
 type CameraForm = z.infer<typeof cameraSchema>;
 
@@ -39,11 +42,11 @@ const FieldError = ({ message }: { message?: string }) => (message ? <p classNam
 
 const NewCameraDialog = ({ open, onOpenChange }: { open: boolean; onOpenChange: (v: boolean) => void }) => {
   const qc = useQueryClient();
-  const form = useForm<CameraForm>({ resolver: zodResolver(cameraSchema), defaultValues: { name: "", host: "", rtspPort: 554, httpsPort: 443 } });
+  const form = useForm<CameraForm>({ resolver: zodResolver(cameraSchema), defaultValues: { name: "", host: "", rtspPort: 554, httpsPort: 443, kind: "Camera" } });
   const create = useMutation({
     mutationFn: collectorApi.createCamera,
     onSuccess: (c) => {
-      toast.success(`Câmera ${c.name} cadastrada. Cadastre a credencial em seguida.`);
+      toast.success(`${c.kind === "Signal" ? "Sinalizador" : "Câmera"} ${c.name} cadastrado. Cadastre a credencial em seguida.`);
       qc.invalidateQueries({ queryKey: ["cameras"] });
       form.reset();
       onOpenChange(false);
@@ -58,6 +61,19 @@ const NewCameraDialog = ({ open, onOpenChange }: { open: boolean; onOpenChange: 
           <DialogDescription>Endereço e portas são editáveis; os valores padrão são os da AXIS P3285-LVE.</DialogDescription>
         </DialogHeader>
         <form className="space-y-4" onSubmit={form.handleSubmit((v) => create.mutate(v))}>
+          <div className="space-y-1.5">
+            <Label htmlFor="kind">Tipo</Label>
+            <Select value={form.watch("kind")} onValueChange={(v) => form.setValue("kind", v as CameraForm["kind"])}>
+              <SelectTrigger id="kind"><SelectValue /></SelectTrigger>
+              <SelectContent>
+                <SelectItem value="Camera">Câmera (coleta e analíticos)</SelectItem>
+                <SelectItem value="Signal">Sinalizador (ex.: AXIS D4200-VE)</SelectItem>
+              </SelectContent>
+            </Select>
+            {form.watch("kind") === "Signal" && (
+              <p className="text-xs text-muted-foreground">Sinalizador não tem coleta: só recebe a cor das docas. Use um usuário do aparelho com permissão para sirene e luz.</p>
+            )}
+          </div>
           <div className="space-y-1.5"><Label htmlFor="name">Nome</Label><Input id="name" placeholder="Doca P3285" {...form.register("name")} /><FieldError message={form.formState.errors.name?.message} /></div>
           <div className="space-y-1.5"><Label htmlFor="host">Host / IP</Label><Input id="host" placeholder="172.16.0.222" {...form.register("host")} /><FieldError message={form.formState.errors.host?.message} /></div>
           <div className="grid grid-cols-2 gap-4">
@@ -145,8 +161,8 @@ const TestResultDialog = ({ camera, result, onClose, onTrust }: {
       {result && (
         <div className="space-y-6">
           <section className="space-y-3">
-            <h3 className="text-sm font-semibold">RTSP — transporte da coleta <span className="break-all font-mono text-xs font-normal text-muted-foreground">{result.rtsp.uri}</span></h3>
-            <Steps steps={[["Rede", result.rtsp.network], ["Autenticação", result.rtsp.authentication], ["Track de metadados", result.rtsp.metadataTrack]]} />
+            <h3 className="text-sm font-semibold">RTSP — transporte da coleta <span className="break-all font-mono text-xs font-normal text-muted-foreground">{camera?.kind === "Signal" ? "" : result.rtsp.uri}</span></h3>
+            {camera?.kind !== "Signal" && <Steps steps={[["Rede", result.rtsp.network], ["Autenticação", result.rtsp.authentication], ["Track de metadados", result.rtsp.metadataTrack]]} />}
             <p className="text-sm">{result.rtsp.message}</p>
             {result.rtsp.tracks.length > 0 && (
               <ul className="space-y-0.5 font-mono text-xs">{result.rtsp.tracks.map((t) => <li key={t}>{t}</li>)}</ul>
@@ -274,11 +290,17 @@ const Cameras = () => {
     onSuccess: setTested,
     onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
   });
+  const qc = useQueryClient();
+  const kind = useMutation({
+    mutationFn: (c: Camera) => collectorApi.setCameraKind(c.id, c.kind === "Signal" ? "Camera" : "Signal"),
+    onSuccess: (r) => { toast.success(r.message); qc.invalidateQueries({ queryKey: ["cameras"] }); qc.invalidateQueries({ queryKey: ["signals"] }); },
+    onError: (e) => toast.error(e instanceof Error ? e.message : String(e)),
+  });
 
   return (
     <>
-      <PageHeader title="Câmeras" description="Cadastro, credenciais e teste de conexão com resultado separado por etapa."
-        actions={<Button onClick={() => setCreating(true)}><Plus className="mr-1 h-4 w-4" />Nova câmera</Button>} />
+      <PageHeader title="Câmeras" description="Câmeras e sinalizadores: cadastro, credenciais e teste de conexão com resultado separado por etapa."
+        actions={<Button onClick={() => setCreating(true)}><Plus className="mr-1 h-4 w-4" />Novo aparelho</Button>} />
       {cameras.isLoading && <Loading />}
       {cameras.error && <ErrorAlert error={cameras.error} />}
       {cameras.data && (
@@ -287,6 +309,7 @@ const Cameras = () => {
             <TableHeader>
               <TableRow>
                 <TableHead>Nome</TableHead>
+                <TableHead>Tipo</TableHead>
                 <TableHead>Endereço</TableHead>
                 <TableHead>Credencial</TableHead>
                 <TableHead>TLS</TableHead>
@@ -296,12 +319,17 @@ const Cameras = () => {
             </TableHeader>
             <TableBody>
               {cameras.data.length === 0 && (
-                <TableRow><TableCell colSpan={6} className="py-8 text-center text-muted-foreground">Nenhuma câmera cadastrada.</TableCell></TableRow>
+                <TableRow><TableCell colSpan={7} className="py-8 text-center text-muted-foreground">Nenhum aparelho cadastrado.</TableCell></TableRow>
               )}
               {cameras.data.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell className="font-medium">{c.name}</TableCell>
-                  <TableCell className="font-mono text-xs">{c.host} · RTSP {c.rtspPort} · HTTPS {c.httpsPort}</TableCell>
+                  <TableCell>
+                    {c.kind === "Signal"
+                      ? <Badge variant="secondary"><Lightbulb className="mr-1 h-3 w-3" />Sinalizador</Badge>
+                      : <Badge variant="outline"><Video className="mr-1 h-3 w-3" />Câmera</Badge>}
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">{c.host} · {c.kind === "Signal" ? "" : `RTSP ${c.rtspPort} · `}HTTPS {c.httpsPort}</TableCell>
                   <TableCell>{c.credentialUserName ?? <span className="text-amber-700">não cadastrada</span>}</TableCell>
                   <TableCell>
                     {c.ignoreCertificateValidation
@@ -313,9 +341,14 @@ const Cameras = () => {
                     <div className="flex justify-end gap-2">
                       <Button size="sm" variant="outline" onClick={() => setCredentialFor(c)}><KeyRound className="mr-1 h-4 w-4" />Credencial</Button>
                       <Button size="sm" variant="outline" onClick={() => setTlsFor({ camera: c })}><ShieldCheck className="mr-1 h-4 w-4" />Certificado</Button>
-                      <Button size="sm" variant="outline" asChild><Link to={`/cameras/${c.id}/eventos`}><ListTree className="mr-1 h-4 w-4" />Eventos</Link></Button>
+                      {c.kind !== "Signal" && <Button size="sm" variant="outline" asChild><Link to={`/cameras/${c.id}/eventos`}><ListTree className="mr-1 h-4 w-4" />Eventos</Link></Button>}
                       <Button size="sm" variant="outline" disabled={test.isPending} onClick={() => test.mutate(c)}>
                         {test.isPending && test.variables?.id === c.id ? <Loader2 className="mr-1 h-4 w-4 animate-spin" /> : <Stethoscope className="mr-1 h-4 w-4" />}Testar
+                      </Button>
+                      <Button size="sm" variant="ghost" disabled={kind.isPending} onClick={() => kind.mutate(c)}
+                        title={c.kind === "Signal" ? "Volta a ser câmera de coleta" : "Marca como sinalizador: sai das listas de câmeras"}>
+                        {c.kind === "Signal" ? <Video className="mr-1 h-4 w-4" /> : <Lightbulb className="mr-1 h-4 w-4" />}
+                        {c.kind === "Signal" ? "Tornar câmera" : "Tornar sinalizador"}
                       </Button>
                     </div>
                   </TableCell>

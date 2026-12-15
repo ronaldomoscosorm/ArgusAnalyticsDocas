@@ -12,6 +12,7 @@ import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatUtcBR } from "@/lib/dateBR";
 import type { DeclaredItem, DiscoveryOutcome, EventDiscoveryResult } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const outcomeTitle: Record<DiscoveryOutcome, string> = {
   Ok: "Consulta concluída",
@@ -43,7 +44,7 @@ const CameraEvents = () => {
   const [search, setSearch] = useState("");
   const [last, setLast] = useState<EventDiscoveryResult | null>(null);
 
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   const declarations = useQuery({ queryKey: ["event-declarations", id], queryFn: () => collectorApi.eventDeclarations(id) });
   const discover = useMutation({
     mutationFn: () => collectorApi.discoverEvents(id),

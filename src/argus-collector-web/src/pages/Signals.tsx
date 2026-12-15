@@ -69,8 +69,8 @@ const SignalForm = ({ dock, overview, onClose }: { dock: DockSignalView; overvie
   if (overview.devices.length === 0)
     return (
       <Alert>
-        <AlertTitle>Nenhum aparelho cadastrado</AlertTitle>
-        <AlertDescription>Cadastre o sinalizador na tela Câmeras (endereço, credencial com perfil Operador e certificado) e volte aqui.</AlertDescription>
+        <AlertTitle>Nenhum sinalizador cadastrado</AlertTitle>
+        <AlertDescription>Cadastre o aparelho na tela Câmeras com o tipo Sinalizador (endereço, credencial e certificado) e volte aqui.</AlertDescription>
       </Alert>
     );
 
@@ -165,8 +165,8 @@ const Signals = () => {
           <CardHeader>
             <CardTitle className="text-base">Docas</CardTitle>
             <CardDescription>
-              Os perfis de cor são criados no próprio aparelho; aqui se escolhe qual acender em cada situação. O aparelho é cadastrado em Câmeras,
-              com usuário do perfil Operador. A cor é conferida a cada minuto e reenviada se o aparelho reiniciar.
+              Os perfis de cor são criados no próprio aparelho; aqui se escolhe qual acender em cada situação. O aparelho é cadastrado em Câmeras
+              com o tipo Sinalizador e um usuário com permissão para sirene e luz. A cor é conferida a cada minuto e reenviada se o aparelho reiniciar.
             </CardDescription>
           </CardHeader>
           <CardContent>

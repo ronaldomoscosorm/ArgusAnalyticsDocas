@@ -56,7 +56,7 @@ public partial class OverlayService : IOverlayService
     public async Task<OverlayOverview> GetAsync(CancellationToken cancellationToken = default)
     {
         var config = await _db.OverlayConfigurations.AsNoTracking().FirstOrDefaultAsync(cancellationToken) ?? new OverlayConfiguration();
-        var cameras = await _db.Cameras.AsNoTracking().OrderBy(c => c.Name).ToListAsync(cancellationToken);
+        var cameras = await _db.Cameras.AsNoTracking().Where(c => c.Kind == DeviceKind.Camera).OrderBy(c => c.Name).ToListAsync(cancellationToken);
         var overlays = await _db.CameraOverlays.AsNoTracking().ToListAsync(cancellationToken);
         var counters = (await _db.PeopleCounters.AsNoTracking().OrderBy(c => c.Device).ThenBy(c => c.ScenarioKey).ToListAsync(cancellationToken))
             .ToLookup(c => c.CameraId);

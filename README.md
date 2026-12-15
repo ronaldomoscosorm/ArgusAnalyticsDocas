@@ -143,7 +143,9 @@ O cálculo usa só o banco local; não precisa de internet nem do Supabase. Vem 
 A tela **Sinalizadores** acende no sinalizador de cada doca (ex.: Axis D4200-VE) o perfil de luz da situação atual. A situação é a mesma do alarme do overlay e do painel: livre, faixa da permanência (Amarelo, Laranja, Vermelho, Roxo), sem dados ou desativada. Usa só o banco local; não precisa de internet nem do Supabase.
 
 1. No próprio aparelho, crie um perfil de luz por situação (ex.: `Verde fixo`, `Amarelo fixo`, `Laranja fixo`, `Vermelho fixo`, `Roxo fixo`).
-2. Cadastre o aparelho na tela **Câmeras**, com credencial de um usuário do perfil **Operador** e o certificado. O teste de conexão da tela Câmeras pode acusar falha no RTSP, que o sinalizador não usa; valem as etapas de rede, certificado e credencial.
+2. Cadastre o aparelho na tela **Câmeras** com o tipo **Sinalizador**, a credencial e o certificado. O usuário precisa de permissão para a API de sirene e luz; no D4200-VE, conferir se o perfil Operador basta, senão usar o Administrador. Aparelho já cadastrado como câmera vira sinalizador pelo botão **Tornar sinalizador**, sem perder credencial, certificado nem a configuração das docas.
+   - Sinalizador fica fora das listas de câmeras (Docas, Nova coleta, Overlay, Analíticos, Eventos, Permanências, Importação); não aceita coleta nem vínculo de doca; o teste de conexão pula o RTSP.
+   - Para virar sinalizador, o aparelho não pode ter coleta em andamento, vínculo de doca vigente nem overlay. Usado por uma doca em Sinalizadores, não volta a ser câmera.
 3. Em **Sinalizadores**, **Configurar** a doca: escolha o aparelho, **Ler perfis do aparelho** e confira o nome de cada situação. Faixa sem perfil informado usa `<faixa> fixo`.
 4. **Testar** confere se todos os perfis existem no aparelho e acende a cor atual.
 5. **Testar cores** acende cada perfil em sequência (livre, faixas e sem dados; `DemoStepSeconds` cada) e volta sozinho à cor real. A tela mostra qual cor deve estar acesa a cada passo; **Parar teste** interrompe. Não altera faixas, permanências nem a réplica, e vale com o sinalizador desligado.

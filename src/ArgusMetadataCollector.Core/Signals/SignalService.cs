@@ -85,7 +85,8 @@ public class SignalService : ISignalService
                 : SignalState.Pending;
             return new DockSignalView(code, SignalPlan.SituationOf(dock), OptionsOf(signal), cameras.FirstOrDefault(c => c.Id == signal.CameraId)?.Name,
                 desired, signal.AppliedProfile, signal.AppliedAtUtc, state, error, error is null ? null : tracking?.NextAttemptUtc, demo);
-        }).ToList(), cameras.Select(c => new SignalDevice(c.Id, c.Name, c.Host)).ToList(), Levels);
+        }).ToList(), cameras.Where(c => c.Kind == DeviceKind.Signal || signals.Any(s => s.CameraId == c.Id))
+            .Select(c => new SignalDevice(c.Id, c.Name, c.Host)).ToList(), Levels);
     }
 
     /// <inheritdoc />
@@ -103,8 +104,11 @@ public class SignalService : ISignalService
             if (Profile(profile, $"da faixa {level}") is { } value)
                 levels[level] = value;
         }
-        if (!await _db.Cameras.AnyAsync(c => c.Id == options.CameraId, cancellationToken))
-            throw new KeyNotFoundException($"Aparelho {options.CameraId} não encontrado em Câmeras.");
+        var kind = await _db.Cameras.Where(c => c.Id == options.CameraId).Select(c => (DeviceKind?)c.Kind).FirstOrDefaultAsync(cancellationToken)
+            ?? throw new KeyNotFoundException($"Aparelho {options.CameraId} não encontrado em Câmeras.");
+        // O aparelho já configurado continua aceito, mesmo cadastrado antes do tipo existir.
+        if (kind != DeviceKind.Signal && !await _db.DockSignals.AnyAsync(s => s.DockCode == code && s.CameraId == options.CameraId, cancellationToken))
+            throw new ArgumentException("Escolha um aparelho marcado como sinalizador na tela Câmeras.");
         var now = Now;
         if (!await _db.DockSignals.AnyAsync(s => s.DockCode == code, cancellationToken)
             && !(await _db.DockMappings.AsNoTracking().Select(m => m.DockCode).Distinct().ToListAsync(cancellationToken)).Contains(code, StringComparer.OrdinalIgnoreCase))
