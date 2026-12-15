@@ -307,6 +307,24 @@ public class SignalTests
     }
 
     [Fact]
+    public async Task User_without_permission_gets_a_clear_message()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        site.Device.SirenUnauthorized.Add("getProfiles");
+        var ex = await Assert.ThrowsAsync<SignalException>(() => site.UseAsync(s => s.ListProfilesAsync(site.DeviceId)));
+        Assert.Contains("não tem permissão para getProfiles", ex.Message);
+        Assert.True(ex.NeedsAttention);
+
+        site.Device.SirenUnauthorized.Add("start");
+        await site.RunAsync();
+        var view = Assert.Single((await site.GetAsync()).Docks);
+        Assert.Equal(SignalState.Failed, view.State);
+        Assert.Contains("não tem permissão para start", view.LastError);
+        Assert.Equal(site.Time.Now.AddSeconds(60), view.NextAttemptUtc);
+    }
+
+    [Fact]
     public async Task Rejects_unknown_dock_device_and_level()
     {
         await using var site = await Site.StartAsync();

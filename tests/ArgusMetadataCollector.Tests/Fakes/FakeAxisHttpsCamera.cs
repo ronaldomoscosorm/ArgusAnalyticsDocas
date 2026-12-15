@@ -114,6 +114,9 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Chamadas aceitas à API de sirene e luz: <c>método</c> ou <c>método:perfil</c>.</summary>
     public List<string> SirenCalls { get; } = new();
 
+    /// <summary>Métodos recusados por falta de permissão do usuário, com HTTP 200 (como o D4200-VE com o perfil Operador).</summary>
+    public HashSet<string> SirenUnauthorized { get; } = new();
+
     /// <summary>Status HTTP forçado na API de sirene e luz.</summary>
     public int? SirenFailure { get; set; }
 
@@ -124,10 +127,13 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
         SirenCalls.Add(profile is null ? method : $"{method}:{profile}");
         string Error(int code, string message) => JsonSerializer.Serialize(new { apiVersion = "1.0", method, error = new { code, message } });
         string Ok(object data) => JsonSerializer.Serialize(new { apiVersion = "1.0", context = "argus", method, data });
+        if (SirenUnauthorized.Contains(method))
+            return Error(4, $"Caller 'wwwov' is not authorized to perform action 'com.axis.sirenandlightservice.{method.ToLowerInvariant()}extended': Authorization check failed: No rule exists that grants requested access");
         switch (method)
         {
             case "getProfiles":
-                return Ok(new { profiles = SirenProfiles.Select(x => new { profile = x, functions = Array.Empty<object>() }) });
+                // Formato da resposta real do D4200-VE.
+                return Ok(new { profiles = SirenProfiles.Select(x => new { name = x, light = new { pattern = "Steady", intensity = 5, priority = 1, speed = 1, colors = new[] { "green" } } }) });
             case "start" when profile is not null && SirenProfiles.Contains(profile):
                 ActiveProfiles.Add(profile);
                 return Ok(new { });

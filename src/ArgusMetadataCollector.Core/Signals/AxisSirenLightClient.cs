@@ -52,8 +52,9 @@ internal sealed class AxisSirenLightClient : IDisposable
         var data = await CallAsync("getProfiles", null, cancellationToken);
         if (data.ValueKind != JsonValueKind.Object || !data.TryGetProperty("profiles", out var list) || list.ValueKind != JsonValueKind.Array)
             return Array.Empty<string>();
+        // O aparelho responde com "name" (D4200-VE, AXIS OS 12); o arquivo exportado pela página usa "profile".
         return list.EnumerateArray()
-            .Select(p => p.TryGetProperty("profile", out var name) ? name.GetString() : null)
+            .Select(p => p.TryGetProperty("name", out var name) || p.TryGetProperty("profile", out name) ? name.GetString() : null)
             .Where(n => !string.IsNullOrEmpty(n))
             .Select(n => n!)
             .ToList();
@@ -85,6 +86,11 @@ internal sealed class AxisSirenLightClient : IDisposable
             {
                 var code = error.TryGetProperty("code", out var c) ? c.ToString() : "?";
                 var message = error.TryGetProperty("message", out var m) ? m.ToString() : string.Empty;
+                // Erro de autorização vem com HTTP 200 (ex.: "Caller 'wwwov' is not authorized to perform action ...").
+                if (message.Contains("not authorized", StringComparison.OrdinalIgnoreCase))
+                    throw new SignalException($"O usuário cadastrado no aparelho não tem permissão para {method}. Cadastre em Câmeras (botão Credencial) "
+                        + "um usuário com permissão para a API de sirene e luz; no D4200-VE, o perfil Operador pode não bastar. "
+                        + $"Resposta do aparelho: {Shorten(message)}", needsAttention: true);
                 throw new SignalException($"O sinalizador recusou {method} (erro {code}): {Shorten(message)}", rejectedByDevice: true);
             }
             return root.TryGetProperty("data", out var data) ? data.Clone() : default;
