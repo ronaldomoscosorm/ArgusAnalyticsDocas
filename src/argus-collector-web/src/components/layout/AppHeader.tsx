@@ -12,6 +12,7 @@ const links = [
   { to: "/permanencias", label: "Permanências" },
   { to: "/notificacoes", label: "Notificações" },
   { to: "/overlay", label: "Overlay" },
+  { to: "/sinalizadores", label: "Sinalizadores" },
   { to: "/supabase", label: "Supabase" },
   { to: "/importacao", label: "Importação" },
   { to: "/diagnostico", label: "Diagnóstico" },

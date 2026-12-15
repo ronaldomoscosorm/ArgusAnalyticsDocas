@@ -32,7 +32,8 @@ public static class CollectorApiExtensions
         ("dock-stays", "Permanência por doca"),
         ("notifications", "Alertas por e-mail"),
         ("replication", "Réplica no Supabase"),
-        ("overlays", "Overlay nas câmeras")
+        ("overlays", "Overlay nas câmeras"),
+        ("signals", "Sinalizadores das docas")
     };
 
     /// <summary>Controllers, Swagger, autenticação condicional e CORS. Requer <c>AddCollectorCore</c>.</summary>

@@ -1,0 +1,288 @@
+using System.Net;
+using Microsoft.Extensions.DependencyInjection;
+using RMTecnologia.ArgusMetadataCollector.Core;
+using RMTecnologia.ArgusMetadataCollector.Core.Capture;
+using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Docks;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
+using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
+using RMTecnologia.ArgusMetadataCollector.Core.Security;
+using RMTecnologia.ArgusMetadataCollector.Core.Signals;
+using RMTecnologia.ArgusMetadataCollector.Tests.Fakes;
+using Xunit;
+
+namespace RMTecnologia.ArgusMetadataCollector.Tests;
+
+public class SignalTests
+{
+    private static readonly DateTime Noon = new(2026, 12, 12, 15, 0, 0, DateTimeKind.Utc);
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTime Now { get; set; } = Noon;
+        public override DateTimeOffset GetUtcNow() => new(Now, TimeSpan.Zero);
+    }
+
+    /// <summary>Banco, câmera da doca e sinalizador simulados, relógio manual.</summary>
+    private sealed class Site : IAsyncDisposable
+    {
+        private readonly System.Security.Cryptography.X509Certificates.X509Certificate2 _certificate = TestCertificates.CreateServer(ip: IPAddress.Loopback);
+        private int _session;
+
+        public TestDatabase Db { get; private set; } = null!;
+        public ManualTime Time { get; } = new();
+        public int CameraId { get; private set; }
+        public FakeAxisHttpsCamera Camera { get; private set; } = null!;
+        public int DeviceId { get; private set; }
+        public FakeAxisHttpsCamera Device { get; private set; } = null!;
+
+        public static async Task<Site> StartAsync()
+        {
+            var site = new Site();
+            site.Db = await TestDatabase.CreateAsync(configure: s => s.AddSingleton<TimeProvider>(site.Time));
+            (site.CameraId, site.Camera) = await site.AddAsync("Doca 1", session: true);
+            (site.DeviceId, site.Device) = await site.AddAsync("D4200 doca 1", session: false);
+            await using var scope = site.Db.Scope();
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().CreateAsync(site.CameraId, "1", "D01", Noon.AddDays(-1), null);
+            return site;
+        }
+
+        private async Task<(int, FakeAxisHttpsCamera)> AddAsync(string name, bool session)
+        {
+            var device = await FakeAxisHttpsCamera.StartAsync(_certificate);
+            await using var scope = Db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            var camera = new Camera { Name = name, Host = "127.0.0.1", RtspPort = 554, HttpsPort = device.Port, IgnoreCertificateValidation = true };
+            ctx.Cameras.Add(camera);
+            await ctx.SaveChangesAsync();
+            await scope.ServiceProvider.GetRequiredService<ICredentialStore>().SetAsync(camera.Id, FakeAxisHttpsCamera.UserName, FakeAxisHttpsCamera.Password);
+            if (session)
+            {
+                var s = new CaptureSession { CameraId = camera.Id, Profile = "Operacional", DurationMode = CaptureDurationMode.Continuous, State = CaptureSessionState.Running, CreatedAtUtc = Noon };
+                ctx.CaptureSessions.Add(s);
+                await ctx.SaveChangesAsync();
+                _session = s.Id;
+                Connect(true);
+            }
+            return (camera.Id, device);
+        }
+
+        public void Connect(bool connected) => Db.Provider.GetRequiredService<ICaptureMonitor>()
+            .Update(_session, s => s with { Connected = connected, LastVerifiedAtUtc = Time.Now });
+
+        /// <summary>Avança o relógio com o resumo por minuto da câmera; com <paramref name="total"/>, publica a ocupação no início.</summary>
+        public async Task DockAsync(TimeSpan advance, int? total = null)
+        {
+            await using var scope = Db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            MetadataEvent Event(DateTime at, int? count) => new()
+            {
+                RawMessage = new RawMessage { CameraId = CameraId, ReceivedAtUtc = at, Format = "xml", Payload = new byte[] { 1 }, PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed },
+                Kind = MetadataEventKind.Notification, CameraId = CameraId, CaptureSessionId = _session, ReceivedAtUtc = at, CameraTimeUtc = at, Topic = "t",
+                Operation = PropertyOperation.Changed, AnalyticsDevice = 1, ScenarioKey = "1", AnalyticsEventType = count is null ? "EventInterval" : "",
+                Items = count is null ? new() : new() { new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = $"{count}" } }
+            };
+            if (total is not null)
+                ctx.MetadataEvents.Add(Event(Time.Now, total));
+            for (var at = Time.Now; at <= Time.Now + advance; at = at.AddMinutes(1))
+                ctx.MetadataEvents.Add(Event(at, null));
+            await ctx.SaveChangesAsync();
+            Time.Now += advance;
+        }
+
+        public async Task<T> UseAsync<T>(Func<ISignalService, Task<T>> action)
+        {
+            await using var scope = Db.Scope();
+            return await action(scope.ServiceProvider.GetRequiredService<ISignalService>());
+        }
+
+        public Task RunAsync() => UseAsync(async s => { await s.RunOnceAsync(); return true; });
+        public Task<SignalOverview> GetAsync() => UseAsync(s => s.GetAsync());
+
+        public Task<SignalOverview> ConfigureAsync(bool enabled = true, string? noData = "Verde fixo", Dictionary<string, string>? levels = null) =>
+            UseAsync(s => s.UpdateAsync("d01", new SignalOptions(DeviceId, enabled, "Verde fixo", noData, levels ?? new Dictionary<string, string>())));
+
+        public async Task ExpectLitAsync(params string[] profiles)
+        {
+            await RunAsync();
+            Assert.Equal(profiles.OrderBy(p => p), Device.ActiveProfiles.OrderBy(p => p));
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Db.DisposeAsync();
+            await Camera.DisposeAsync();
+            await Device.DisposeAsync();
+            _certificate.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Without_configuration_never_calls_the_device()
+    {
+        await using var site = await Site.StartAsync();
+        await site.DockAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.RunAsync();
+        Assert.Empty(site.Device.SirenCalls);
+        var dock = Assert.Single((await site.GetAsync()).Docks);
+        Assert.Equal(("D01", "Amarelo", null), (dock.DockCode, dock.Situation, dock.Options));
+    }
+
+    [Fact]
+    public async Task Light_follows_the_stay_level_with_only_one_profile_lit()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+
+        await site.ExpectLitAsync("Verde fixo");                    // Sem dados ainda: verde, como escolhido.
+        await site.DockAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.ExpectLitAsync("Verde fixo");
+        await site.DockAsync(TimeSpan.FromSeconds(20), total: 1);
+        await site.ExpectLitAsync("Verde fixo");                    // Abaixo de 30 s a doca ainda é livre.
+        await site.DockAsync(TimeSpan.FromSeconds(10));
+        await site.ExpectLitAsync("Amarelo fixo");
+        await site.DockAsync(TimeSpan.FromMinutes(41));
+        await site.ExpectLitAsync("Laranja fixo");
+        await site.DockAsync(TimeSpan.FromMinutes(15));
+        await site.ExpectLitAsync("Vermelho fixo");
+        await site.DockAsync(TimeSpan.FromMinutes(15));
+        await site.ExpectLitAsync("Roxo fixo");
+
+        var view = Assert.Single((await site.GetAsync()).Docks);
+        Assert.Equal(("Roxo", "Roxo fixo", "Roxo fixo", SignalState.Updated), (view.Situation, view.DesiredProfile, view.AppliedProfile, view.State));
+
+        // Saída confirmada depois da tolerância: volta ao verde e o roxo é apagado.
+        await site.DockAsync(TimeSpan.FromSeconds(20), total: 0);
+        await site.DockAsync(TimeSpan.FromSeconds(20));
+        await site.ExpectLitAsync("Verde fixo");
+        Assert.Contains("stop:Roxo fixo", site.Device.SirenCalls);
+    }
+
+    [Fact]
+    public async Task Sends_only_on_change_and_relights_after_a_device_reboot()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.DockAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.ExpectLitAsync("Verde fixo");
+
+        var calls = site.Device.SirenCalls.Count;
+        site.Time.Now += TimeSpan.FromSeconds(10);
+        await site.RunAsync();
+        Assert.Equal(calls, site.Device.SirenCalls.Count);
+
+        site.Device.ActiveProfiles.Clear();                          // Aparelho reiniciado.
+        site.Time.Now += TimeSpan.FromSeconds(55);
+        await site.ExpectLitAsync("Verde fixo");
+        Assert.Equal("start:Verde fixo", site.Device.SirenCalls[^1]);
+    }
+
+    [Fact]
+    public async Task No_data_disabled_dock_and_disabled_signal()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(noData: null);
+        await site.ExpectLitAsync();                                 // Sem dados e sem perfil: apagado.
+        await site.DockAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.ExpectLitAsync("Amarelo fixo");
+
+        site.Connect(false);
+        site.Time.Now += TimeSpan.FromSeconds(40);
+        await site.ExpectLitAsync();
+        site.Connect(true);
+        await site.DockAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.ExpectLitAsync("Verde fixo");
+
+        await using (var scope = site.Db.Scope())
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().SetDockEnabledAsync("D01", false);
+        site.Time.Now += TimeSpan.FromSeconds(10);
+        await site.ExpectLitAsync();
+        Assert.Equal("Desativada", Assert.Single((await site.GetAsync()).Docks).Situation);
+
+        await using (var scope = site.Db.Scope())
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().SetDockEnabledAsync("D01", true);
+        site.Time.Now += TimeSpan.FromSeconds(10);
+        await site.ExpectLitAsync("Verde fixo");
+
+        // Desligado: só é removido depois de o coletor apagar a luz.
+        await site.ConfigureAsync(enabled: false);
+        await Assert.ThrowsAsync<BusinessRuleException>(() => site.UseAsync(s => s.RemoveAsync("D01")));
+        await site.ExpectLitAsync();
+        Assert.Null(Assert.Single((await site.GetAsync()).Docks).AppliedProfile);
+        var removed = await site.UseAsync(s => s.RemoveAsync("D01"));
+        Assert.Null(Assert.Single(removed.Docks).Options);
+    }
+
+    [Fact]
+    public async Task Custom_profiles_per_level_and_test_reports_missing_profiles()
+    {
+        await using var site = await Site.StartAsync();
+        site.Device.SirenProfiles.Add("Amarelo piscando");
+        await site.ConfigureAsync(levels: new() { ["Amarelo"] = "Amarelo piscando" });
+        await site.DockAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.ExpectLitAsync("Amarelo piscando");
+        Assert.Contains("aceitou o perfil \"Amarelo piscando\"", await site.UseAsync(s => s.TestAsync("D01")));
+
+        site.Device.SirenProfiles.Remove("Roxo fixo");
+        var ex = await Assert.ThrowsAsync<SignalException>(() => site.UseAsync(s => s.TestAsync("D01")));
+        Assert.Contains("\"Roxo fixo\"", ex.Message);
+        Assert.Equal(new[] { "Verde fixo", "Amarelo fixo", "Laranja fixo", "Vermelho fixo", "Amarelo piscando" },
+            await site.UseAsync(s => s.ListProfilesAsync(site.DeviceId)));
+    }
+
+    [Fact]
+    public async Task Device_without_permission_backs_off_and_recovers()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        site.Device.SirenFailure = 403;
+        await site.RunAsync();
+        var view = Assert.Single((await site.GetAsync()).Docks);
+        Assert.Equal(SignalState.Failed, view.State);
+        Assert.Contains("Operador", view.LastError);
+        Assert.Equal(site.Time.Now.AddSeconds(60), view.NextAttemptUtc);
+
+        site.Device.SirenFailure = null;
+        site.Time.Now += TimeSpan.FromSeconds(30);
+        await site.RunAsync();
+        Assert.Empty(site.Device.ActiveProfiles);                    // Ainda esperando a nova tentativa.
+        site.Time.Now += TimeSpan.FromSeconds(31);
+        await site.ExpectLitAsync("Verde fixo");
+        Assert.Equal(SignalState.Updated, Assert.Single((await site.GetAsync()).Docks).State);
+    }
+
+    [Fact]
+    public async Task Rejects_unknown_dock_device_and_level()
+    {
+        await using var site = await Site.StartAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            site.UseAsync(s => s.UpdateAsync("D99", new SignalOptions(site.DeviceId, true, "Verde fixo", null, new Dictionary<string, string>()))));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() =>
+            site.UseAsync(s => s.UpdateAsync("D01", new SignalOptions(999, true, "Verde fixo", null, new Dictionary<string, string>()))));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            site.UseAsync(s => s.UpdateAsync("D01", new SignalOptions(site.DeviceId, true, "Verde fixo", null, new Dictionary<string, string> { ["Azul"] = "Azul fixo" }))));
+        await Assert.ThrowsAsync<ArgumentException>(() =>
+            site.UseAsync(s => s.UpdateAsync("D01", new SignalOptions(site.DeviceId, true, " ", null, new Dictionary<string, string>()))));
+    }
+
+    [Fact]
+    public void Plan_maps_situations_to_profiles()
+    {
+        var signal = new DockSignal { Enabled = true, FreeProfile = "Verde fixo", NoDataProfile = "Verde fixo", LevelProfiles = """{"laranja":"Laranja piscando"}""" };
+        Assert.Equal("Verde fixo", SignalPlan.DesiredProfile(signal, null));
+        Assert.Equal("Verde fixo", SignalPlan.DesiredProfile(signal, DockNow.NoData));
+        Assert.Null(SignalPlan.DesiredProfile(signal, DockNow.NoData with { Enabled = false }));
+        Assert.Equal("Verde fixo", SignalPlan.DesiredProfile(signal, new DockNow(true, true, null, null)));
+        Assert.Equal("Amarelo fixo", SignalPlan.DesiredProfile(signal, new DockNow(true, true, "Amarelo", TimeSpan.FromMinutes(1))));
+        Assert.Equal("Laranja piscando", SignalPlan.DesiredProfile(signal, new DockNow(true, true, "Laranja", TimeSpan.FromMinutes(45))));
+        Assert.Null(SignalPlan.DesiredProfile(Disabled(signal), new DockNow(true, true, null, null)));
+        Assert.Equal(new[] { "Amarelo fixo", "Laranja piscando", "Roxo fixo", "Verde fixo", "Vermelho fixo" },
+            SignalPlan.ManagedProfiles(signal, new[] { "Amarelo", "Laranja", "Vermelho", "Roxo" }).OrderBy(p => p));
+    }
+
+    private static DockSignal Disabled(DockSignal signal) => new()
+    {
+        Enabled = false, FreeProfile = signal.FreeProfile, NoDataProfile = signal.NoDataProfile, LevelProfiles = signal.LevelProfiles
+    };
+}

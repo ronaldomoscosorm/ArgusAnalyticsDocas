@@ -439,6 +439,57 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("DockNotifications");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockSignal", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("AppliedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AppliedProfile")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("CameraId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DockCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("FreeProfile")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("LevelProfiles")
+                        .IsRequired()
+                        .HasMaxLength(2000)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("NoDataProfile")
+                        .HasMaxLength(100)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CameraId");
+
+                    b.HasIndex("DockCode")
+                        .IsUnique();
+
+                    b.ToTable("DockSignals");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.EventDeclarationSnapshot", b =>
                 {
                     b.Property<int>("Id")
@@ -954,6 +1005,15 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .WithMany()
                         .HasForeignKey("CameraId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockSignal", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.Camera", null)
+                        .WithMany()
+                        .HasForeignKey("CameraId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

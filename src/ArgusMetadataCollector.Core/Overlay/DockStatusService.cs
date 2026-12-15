@@ -23,7 +23,7 @@ public sealed record DockNow(bool HasData, bool Enabled, string? Level, TimeSpan
 /// <summary>Situação atual das docas para o overlay, com o mesmo cálculo das permanências.</summary>
 public interface IDockStatusService
 {
-    /// <summary>Situação por código de doca (maiúsculas). Não aceita chamadas simultâneas; quem chama serializa.</summary>
+    /// <summary>Situação por código de doca (maiúsculas). Chamadas simultâneas esperam a anterior terminar.</summary>
     /// <param name="onlineCameras">Câmeras com a coleta ativa.</param>
     Task<IReadOnlyDictionary<string, DockNow>> GetAsync(IReadOnlySet<int> onlineCameras, CancellationToken cancellationToken = default);
 }
@@ -46,6 +46,9 @@ public sealed class DockStatusCache
     /// <summary>Permanências interrompidas depois das quais a doca já foi lida de novo, vazia.</summary>
     internal IReadOnlySet<DockStay> Resolved { get; set; } = new HashSet<DockStay>();
     internal bool Failing { get; set; }
+
+    /// <summary>Overlay e sinalizadores consultam em ciclos independentes; um cálculo por vez.</summary>
+    internal SemaphoreSlim Gate { get; } = new(1, 1);
 }
 
 /// <inheritdoc />
@@ -78,15 +81,23 @@ public class DockStatusService : IDockStatusService
     public async Task<IReadOnlyDictionary<string, DockNow>> GetAsync(IReadOnlySet<int> onlineCameras, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(onlineCameras);
-        var now = _time.GetUtcNow().UtcDateTime;
-        if (_cache.ComputedAtUtc is not { } computed || now - computed >= RecomputeInterval || now < computed)
-            await RecomputeAsync(now, cancellationToken);
+        await _cache.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var now = _time.GetUtcNow().UtcDateTime;
+            if (_cache.ComputedAtUtc is not { } computed || now - computed >= RecomputeInterval || now < computed)
+                await RecomputeAsync(now, cancellationToken);
 
-        var levels = _settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels;
-        return _cache.Mappings
-            .Where(m => m.ValidFromUtc <= now && (m.ValidToUtc is null || now < m.ValidToUtc))
-            .GroupBy(m => m.DockCode.ToUpperInvariant())
-            .ToDictionary(g => g.Key, g => StatusOf(g.Key, g.ToList(), onlineCameras, levels, now));
+            var levels = _settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels;
+            return _cache.Mappings
+                .Where(m => m.ValidFromUtc <= now && (m.ValidToUtc is null || now < m.ValidToUtc))
+                .GroupBy(m => m.DockCode.ToUpperInvariant())
+                .ToDictionary(g => g.Key, g => StatusOf(g.Key, g.ToList(), onlineCameras, levels, now));
+        }
+        finally
+        {
+            _cache.Gate.Release();
+        }
     }
 
     private DockNow StatusOf(string code, List<DockMapping> mappings, IReadOnlySet<int> online, IEnumerable<DockStayLevel> levels, DateTime now)

@@ -353,3 +353,13 @@ export type OverlayOverview = {
   enabled: boolean; resetTime: string; periodStartUtc: string; entries: number; exits: number; total: number;
   cameras: OverlayCamera[]; summaryCameraId: number | null; summary: OverlayView; docks: string[];
 };
+
+export type SignalOptions = {
+  cameraId: number; enabled: boolean; freeProfile: string; noDataProfile: string | null; levelProfiles: Record<string, string>;
+};
+export type DockSignalView = {
+  dockCode: string; situation: string; options: SignalOptions | null; deviceName: string | null; desiredProfile: string | null;
+  appliedProfile: string | null; appliedAtUtc: string | null; state: "Disabled" | "Pending" | "Updated" | "Failed"; lastError: string | null; nextAttemptUtc: string | null;
+};
+export type SignalDevice = { cameraId: number; name: string; host: string };
+export type SignalOverview = { docks: DockSignalView[]; devices: SignalDevice[]; levels: string[] };
