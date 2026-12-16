@@ -28,4 +28,10 @@ public interface IReplicationService
 
     /// <summary>Envia o que estiver pendente; nulo quando a réplica está desativada.</summary>
     Task<ReplicationRunResult?> RunOnceAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Envio leve: publica só a última permanência de cada doca, com o mesmo cálculo do sinalizador, quando ela muda.
+    /// Nulo quando desligado, antes do primeiro ciclo completo, com escrita em andamento ou em falha; senão, quantas linhas mudaram.
+    /// </summary>
+    Task<int?> PublishLiveAsync(CancellationToken cancellationToken = default);
 }

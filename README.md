@@ -46,6 +46,7 @@ ArgusAnalytics/
 | Réplica no Supabase (Postgres, esquema `argus`): câmeras, docas, sessões, eventos, permanências e alertas | Feito; testado com Postgres local, **Supabase real não validado** |
 | Alertas por e-mail (Azure Communication Services) a cada troca de faixa e liberação da doca, destinatários por doca | Feito; **envio real não validado** |
 | Overlay: contagem de pessoas, alarme e tempo das docas e textos livres no vídeo das câmeras, com resumo do site em uma delas, sem depender do Supabase | Feito; testado com câmera simulada, **câmera real não validada** |
+| Sinalizadores das docas (ex.: Axis D4200-VE): a cor do aparelho acompanha a faixa da permanência | Feito; testado com aparelho simulado, **aparelho real não validado** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -73,9 +74,10 @@ dotnet ef migrations add <Nome> -o Data/Migrations
 - **`Authentication:*`** — `Enabled` (padrão `false`) exige JWT Bearer; `JwtSecret` (≥ 32 caracteres) deve vir de variável de ambiente (`ArgusMetadataCollector_Authentication__JwtSecret`), nunca do arquivo. Habilite antes de expor a API na rede.
 - **`Retention:*`** — `Enabled` (padrão `true`), `IntervalMinutes` (60) e `BatchSize` (500 mensagens por transação).
 - **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (30, igual à regra Verde), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
-- **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
+- **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `LiveIntervalSeconds` (5: envio leve da última permanência de cada doca, com o mesmo cálculo do sinalizador, para o painel acompanhar a cor em segundos; 0 desliga), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
 - **`Notifications:*`** — monitor de alertas: `PollSeconds` (15), `LookbackHours` (12), `LateGraceMinutes` (15: trocas mais antigas, como com o serviço parado, não geram e-mail), `MaxAttempts` (5) e `SendTimeoutSeconds` (60). Remetente, connection string e destinatários são cadastrados na tela **Notificações**.
 - **`Overlay:*`** — contagem no vídeo: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o texto na câmera e reenvia), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `StaleText` (`SEM DADOS`), `DockFreeText` (`LIVRE`), `DockDisabledText` (`DESATIVADA`), `DockLevelTexts` (nome do alarme por faixa de `DockStays:Levels`), `MaxConcurrentCameras` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Ligar, regras e textos ficam na tela **Overlay**.
+- **`Signals:*`** — sinalizadores das docas: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o aparelho e reacende o perfil), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `DemoStepSeconds` (5: tempo de cada cor no teste de cores), `MaxConcurrentDevices` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Aparelhos e perfis ficam na tela **Sinalizadores**.
 - **`Capture:*`** — fila (`QueueCapacity`), reconexão (`InitialReconnectDelayMs`, `MaxReconnectDelayMs` = 30 s), timeouts, keepalive (0 = metade do timeout da câmera) e `AllowBasicAuthentication` (desligado: RTSP só com Digest e, no HTTPS, Basic só com o certificado da câmera validado; ligado: Basic também no RTSP e com validação ignorada, expondo a senha).
 
 ### Credenciais
@@ -135,6 +137,25 @@ O cálculo usa só o banco local; não precisa de internet nem do Supabase. Vem 
 - Cada campo diferente do texto usa um slot de texto dinâmico da Axis, em sequência a partir do primeiro slot escolhido (padrão `#D1` na câmera e `#D4` no resumo; a câmera vai até `#D16`). Se outro texto da câmera já usar um deles, o coletor acusa o conflito e não sobrescreve.
 - Só os textos criados pelo coletor são alterados. Desligar o overlay os remove; excluir a câmera do cadastro antes de desligar deixa o texto no vídeo.
 - Falha em uma câmera não afeta as outras nem a coleta: as tentativas se espaçam até 60 s e, na volta, vai só o valor mais recente.
+
+## Sinalizadores das docas
+
+A tela **Sinalizadores** acende no sinalizador de cada doca (ex.: Axis D4200-VE) o perfil de luz da situação atual. A situação é a mesma do alarme do overlay e do painel: livre, faixa da permanência (Amarelo, Laranja, Vermelho, Roxo), sem dados ou desativada. Usa só o banco local; não precisa de internet nem do Supabase.
+
+1. No próprio aparelho, crie um perfil de luz por situação (ex.: `Verde fixo`, `Amarelo fixo`, `Laranja fixo`, `Vermelho fixo`, `Roxo fixo`).
+2. Cadastre o aparelho na tela **Câmeras** com o tipo **Sinalizador**, a credencial e o certificado. O usuário precisa de permissão para a API de sirene e luz; no D4200-VE, conferir se o perfil Operador basta, senão usar o Administrador. Aparelho já cadastrado como câmera vira sinalizador pelo botão **Tornar sinalizador**, sem perder credencial, certificado nem a configuração das docas.
+   - Sinalizador fica fora das listas de câmeras (Docas, Nova coleta, Overlay, Analíticos, Eventos, Permanências, Importação); não aceita coleta nem vínculo de doca; o teste de conexão pula o RTSP.
+   - Para virar sinalizador, o aparelho não pode ter coleta em andamento, vínculo de doca vigente nem overlay. Usado por uma doca em Sinalizadores, não volta a ser câmera.
+3. Em **Sinalizadores**, **Configurar** a doca: escolha o aparelho, **Ler perfis do aparelho** e confira o nome de cada situação. Faixa sem perfil informado usa `<faixa> fixo`.
+4. **Testar** confere se todos os perfis existem no aparelho e acende a cor atual.
+5. **Testar cores** acende cada perfil em sequência (livre, faixas e sem dados; `DemoStepSeconds` cada) e volta sozinho à cor real. A tela mostra qual cor deve estar acesa a cada passo; **Parar teste** interrompe. Não altera faixas, permanências nem a réplica, e vale com o sinalizador desligado.
+
+- Só um perfil do coletor fica aceso por vez: na troca, o anterior é apagado e o novo é aceso (API de sirene e luz da VAPIX, `/axis-cgi/siren_and_light.cgi`).
+- **Sem dados** (coleta parada, interrompida ou sem eventos da doca) usa o perfil escolhido; vazio apaga a luz. Com o verde, a luz indica livre mesmo que haja veículo na doca.
+- **Doca desativada** e sinalizador desligado apagam a luz. Remover a configuração só é aceito depois de a luz ser apagada.
+- A cada `RefreshIntervalSeconds` o coletor apaga os outros perfis que gerencia e reacende o atual: recupera o aparelho reiniciado ou alterado manualmente.
+- Falha em um aparelho não afeta os outros nem a coleta: as tentativas se espaçam até 60 s; credencial, permissão ou API ausente esperam o máximo.
+- Um aparelho por doca. Perfis acesos por outros sistemas no mesmo aparelho não são alterados, exceto se tiverem o mesmo nome dos configurados aqui.
 
 ## Eventos declarados e filtros de tópico
 

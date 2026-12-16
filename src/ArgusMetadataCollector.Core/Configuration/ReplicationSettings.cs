@@ -6,6 +6,12 @@ public class ReplicationSettings
     /// <summary>Intervalo entre envios, em segundos. Padrão: 30.</summary>
     public int IntervalSeconds { get; set; } = 30;
 
+    /// <summary>
+    /// Envio leve da situação das docas, em segundos: só a última permanência de cada doca, para o painel acompanhar o sinalizador.
+    /// Padrão: 5. Zero desliga; o ciclo completo continua corrigindo tudo.
+    /// </summary>
+    public int LiveIntervalSeconds { get; set; } = 5;
+
     /// <summary>Eventos por lote. Padrão: 1000.</summary>
     public int BatchSize { get; set; } = 1000;
 

@@ -16,6 +16,7 @@ import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatUtcBR } from "@/lib/dateBR";
 import type { DurationMode, EventDeclaration, StartSessionRequest, TopicFilterCheck } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const profiles = [
   { value: "Operacional", hint: "Threshold, EventInterval e demais eventos selecionados do Object Analytics." },
@@ -99,7 +100,7 @@ const SummaryRow = ({ label, children }: { label: string; children: React.ReactN
 /** Formulário de nova coleta, com revisão obrigatória da política antes de iniciar. */
 const NewSession = () => {
   const navigate = useNavigate();
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
 
   const [cameraId, setCameraId] = useState<string>("");
   const [profile, setProfile] = useState("Operacional");

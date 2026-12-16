@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, ReplicationStatus, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -12,8 +12,9 @@ export const collectorApi = {
   storage: () => data(apiGet<Storage>("/api/diagnostics/storage")),
 
   cameras: () => data(apiGet<Camera[]>("/api/cameras")),
-  createCamera: (body: { name: string; host: string; rtspPort: number; httpsPort: number }) =>
+  createCamera: (body: { name: string; host: string; rtspPort: number; httpsPort: number; kind: "Camera" | "Signal" }) =>
     data(apiSend<Camera>("POST", "/api/cameras", body)),
+  setCameraKind: (id: number, kind: "Camera" | "Signal") => apiSend<Camera>("PUT", `/api/cameras/${id}/kind`, { kind }),
   setCredential: (id: number, body: { userName: string; password: string }) =>
     data(apiSend<Camera>("PUT", `/api/cameras/${id}/credential`, body)),
   configureTls: (id: number, body: { trustedCertificatePem: string | null; removeTrustedCertificate: boolean; ignoreCertificateValidation: boolean }) =>
@@ -53,6 +54,14 @@ export const collectorApi = {
     apiSend<OverlayOverview>("PUT", `/api/overlays/cameras/${cameraId}`, body),
   updateSummaryOverlay: (body: Omit<OverlayOptions, "enabled"> & { cameraId: number | null }) => apiSend<OverlayOverview>("PUT", "/api/overlays/summary", body),
   testOverlay: (cameraId: number) => apiSend<string>("POST", `/api/overlays/cameras/${cameraId}/test`),
+
+  signals: () => data(apiGet<SignalOverview>("/api/signals")),
+  updateSignal: (dockCode: string, body: SignalOptions) => apiSend<SignalOverview>("PUT", `/api/signals/docks/${encodeURIComponent(dockCode)}`, body),
+  removeSignal: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}`),
+  signalProfiles: (cameraId: number) => data(apiGet<string[]>(`/api/signals/devices/${cameraId}/profiles`)),
+  startSignalDemo: (dockCode: string) => apiSend<SignalOverview>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
+  stopSignalDemo: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
+  testSignal: (dockCode: string) => apiSend<string>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/test`),
   replication: () => data(apiGet<ReplicationStatus>("/api/replication")),
   updateReplication: (body: { enabled: boolean; connectionString?: string; rootCertificatePem?: string; removeConnectionString?: boolean }) =>
     data(apiSend<ReplicationStatus>("PUT", "/api/replication", body)),

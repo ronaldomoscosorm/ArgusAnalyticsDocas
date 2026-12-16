@@ -5,6 +5,8 @@ using RMTecnologia.ArgusMetadataCollector.Core.Vapix;
 using System.Security.Cryptography;
 using System.Security.Cryptography.X509Certificates;
 
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+
 namespace RMTecnologia.ArgusMetadataCollector.Api.Models;
 
 /// <summary>Câmera cadastrada. A senha nunca é devolvida.</summary>
@@ -15,6 +17,9 @@ public sealed record CameraDto
     public string Host { get; init; } = string.Empty;
     public int RtspPort { get; init; }
     public int HttpsPort { get; init; }
+
+    /// <summary>Camera (coleta) ou Signal (sinalizador, só recebe a cor das docas).</summary>
+    public DeviceKind Kind { get; init; }
 
     /// <summary>Verdadeiro quando há certificado/CA confiável cadastrado.</summary>
     public bool HasTrustedCertificate { get; init; }
@@ -40,6 +45,7 @@ public sealed record CameraDto
         Host = camera.Host,
         RtspPort = camera.RtspPort,
         HttpsPort = camera.HttpsPort,
+        Kind = camera.Kind,
         HasTrustedCertificate = !string.IsNullOrWhiteSpace(camera.TrustedCertificatePem),
         TrustedCertificateFingerprint = Fingerprint(camera.TrustedCertificatePem),
         IgnoreCertificateValidation = camera.IgnoreCertificateValidation,
@@ -79,6 +85,16 @@ public sealed record CreateCameraRequest
 
     [Range(1, 65535)]
     public int HttpsPort { get; init; } = 443;
+
+    /// <summary>Camera (padrão) ou Signal (sinalizador, ex.: Axis D4200-VE).</summary>
+    public DeviceKind Kind { get; init; } = DeviceKind.Camera;
+}
+
+/// <summary>Tipo do aparelho.</summary>
+public sealed record SetCameraKindRequest
+{
+    /// <summary>Camera ou Signal.</summary>
+    public DeviceKind Kind { get; init; }
 }
 
 /// <summary>Credencial da câmera. A senha é cifrada antes de gravar e nunca é devolvida nem logada.</summary>

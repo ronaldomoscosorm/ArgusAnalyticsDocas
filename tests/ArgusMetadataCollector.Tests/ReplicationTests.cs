@@ -223,6 +223,87 @@ public class ReplicationTests
         Assert.Contains("pertence a outro coletor", refused.Message);
     }
 
+    [Fact]
+    public async Task Live_publish_waits_for_configuration_and_the_first_full_cycle()
+    {
+        await using var db = await TestDatabase.CreateAsync();
+        await using (var scope = db.Scope())
+        {
+            var replication = scope.ServiceProvider.GetRequiredService<IReplicationService>();
+            Assert.Null(await replication.PublishLiveAsync());                       // Réplica não configurada.
+            await replication.UpdateAsync(true, SupabaseUri, null, false);
+            Assert.Null(await replication.PublishLiveAsync());                       // Sem ciclo completo, nada é enviado.
+        }
+
+        await using var off = await TestDatabase.CreateAsync(new Dictionary<string, string?> { ["Replication:LiveIntervalSeconds"] = "0" });
+        await using var offScope = off.Scope();
+        Assert.Null(await offScope.ServiceProvider.GetRequiredService<IReplicationService>().PublishLiveAsync());
+    }
+
+    /// <summary>Mesma variável ARGUS_TEST_PG: o envio leve publica a abertura e o fechamento da doca sem esperar o ciclo completo.</summary>
+    [Fact]
+    public async Task Live_publish_sends_open_and_close_between_full_cycles()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using (var conn = new NpgsqlConnection(cs))
+        {
+            await conn.OpenAsync();
+            await new NpgsqlCommand("drop schema if exists argus cascade", conn).ExecuteNonQueryAsync();
+        }
+
+        await using var db = await TestDatabase.CreateAsync();
+        var t0 = DateTime.UtcNow.AddMinutes(-20);
+        int cameraId;
+        await using (var scope = db.Scope())
+        {
+            var sp = scope.ServiceProvider;
+            cameraId = (await sp.GetRequiredService<ICameraService>().CreateAsync("Doca P3285", "127.0.0.1", 554, 443)).Id;
+            await sp.GetRequiredService<IDockMappingService>().CreateAsync(cameraId, "1", "D01", t0.AddHours(-1), null);
+            var replication = sp.GetRequiredService<IReplicationService>();
+            await replication.UpdateAsync(true, cs, null, false);
+            Assert.True(await replication.RunOnceAsync() is not null, (await replication.GetStatusAsync()).LastError);
+        }
+
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        async Task<string?> StatusAsync() => (string?)await new NpgsqlCommand(
+            "select end_status || ' ' || coalesce(level, '-') from argus.dock_stays where dock_code = 'D01' order by start_utc desc limit 1", check).ExecuteScalarAsync();
+
+        async Task<int?> PublishAsync(int from, int to, bool occupied)
+        {
+            await using var scope = db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            AddEvents(ctx, cameraId, DateTime.UtcNow.AddSeconds(-(to - from)), 0, to - from, occupied);
+            await ctx.SaveChangesAsync();
+            db.Provider.GetRequiredService<Core.Overlay.DockStatusCache>().ComputedAtUtc = null;
+            return await scope.ServiceProvider.GetRequiredService<IReplicationService>().PublishLiveAsync();
+        }
+
+        Assert.Equal(1, await PublishAsync(0, 90, occupied: true));                  // Aberta há 90 s: Amarelo, sem ciclo completo.
+        Assert.Equal("Open Amarelo", await StatusAsync());
+        Assert.Equal(0, await PublishAsync(0, 1, occupied: true));                   // Nada mudou para o painel: nada é enviado.
+        Assert.Equal(1, await PublishAsync(0, 60, occupied: false));                 // Vazia além da tolerância: fechada.
+        Assert.StartsWith("Closed", await StatusAsync());
+    }
+
+    private static void AddEvents(CollectorDbContext ctx, int cameraId, DateTime t0, int from, int to, bool occupied)
+    {
+        for (var i = from; i < to; i++)
+        {
+            var time = t0.AddSeconds(i);
+            var raw = new RawMessage
+            {
+                CameraId = cameraId, ReceivedAtUtc = time, Format = "xml", Payload = Encoding.UTF8.GetBytes("<x/>"),
+                PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed
+            };
+            var e = new MetadataEvent { RawMessage = raw, CameraId = cameraId, ReceivedAtUtc = time, CameraTimeUtc = time, ScenarioKey = "1", AnalyticsEventType = "" };
+            e.Items.Add(new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = occupied ? "1" : "0" });
+            ctx.MetadataEvents.Add(e);
+        }
+    }
+
     private static void AddEvents(CollectorDbContext ctx, int cameraId, DateTime t0, int from, int to)
     {
         for (var i = from; i < to; i++)

@@ -15,6 +15,7 @@ import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatNumber, formatUtcBR } from "@/lib/dateBR";
 import type { DockInfo, DockMapping, KnownScenario } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 type Pending = { kind: "end" | "delete"; mapping: DockMapping } | null;
 
@@ -137,7 +138,7 @@ const DockList = () => {
 /** Vínculos cenário → doca cadastrados pelo usuário, com vigência. */
 const Docks = () => {
   const qc = useQueryClient();
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   const [cameraId, setCameraId] = useState<string>("");
   const selected = cameraId || (cameras.data?.length === 1 ? String(cameras.data[0].id) : "");
   const id = Number(selected);

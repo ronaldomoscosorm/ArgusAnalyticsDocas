@@ -105,6 +105,47 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Corpo de settext com HTTP 200.</summary>
     public string SetTextResponse { get; set; } = "OK";
 
+    /// <summary>Perfis de sirene e luz cadastrados (D4200-VE).</summary>
+    public List<string> SirenProfiles { get; } = new() { "Verde fixo", "Amarelo fixo", "Laranja fixo", "Vermelho fixo", "Roxo fixo" };
+
+    /// <summary>Perfis em execução.</summary>
+    public HashSet<string> ActiveProfiles { get; } = new();
+
+    /// <summary>Chamadas aceitas à API de sirene e luz: <c>método</c> ou <c>método:perfil</c>.</summary>
+    public List<string> SirenCalls { get; } = new();
+
+    /// <summary>Métodos recusados por falta de permissão do usuário, com HTTP 200 (como o D4200-VE com o perfil Operador).</summary>
+    public HashSet<string> SirenUnauthorized { get; } = new();
+
+    /// <summary>Status HTTP forçado na API de sirene e luz.</summary>
+    public int? SirenFailure { get; set; }
+
+    private string Siren(JsonElement request)
+    {
+        var method = request.GetProperty("method").GetString()!;
+        var profile = request.TryGetProperty("params", out var p) && p.TryGetProperty("profile", out var n) ? n.GetString() : null;
+        SirenCalls.Add(profile is null ? method : $"{method}:{profile}");
+        string Error(int code, string message) => JsonSerializer.Serialize(new { apiVersion = "1.0", method, error = new { code, message } });
+        string Ok(object data) => JsonSerializer.Serialize(new { apiVersion = "1.0", context = "argus", method, data });
+        if (SirenUnauthorized.Contains(method))
+            return Error(4, $"Caller 'wwwov' is not authorized to perform action 'com.axis.sirenandlightservice.{method.ToLowerInvariant()}extended': Authorization check failed: No rule exists that grants requested access");
+        switch (method)
+        {
+            case "getProfiles":
+                // Formato da resposta real do D4200-VE.
+                return Ok(new { profiles = SirenProfiles.Select(x => new { name = x, light = new { pattern = "Steady", intensity = 5, priority = 1, speed = 1, colors = new[] { "green" } } }) });
+            case "start" when profile is not null && SirenProfiles.Contains(profile):
+                ActiveProfiles.Add(profile);
+                return Ok(new { });
+            case "stop" when profile is not null && ActiveProfiles.Remove(profile):
+                return Ok(new { });
+            case "start" or "stop":
+                return Error(2104, "Profile not found or not running");
+            default:
+                return Error(1003, "Method not supported");
+        }
+    }
+
     /// <summary>Lista os textos já com os valores no lugar dos slots.</summary>
     public bool ListsRenderedText { get; set; }
 
@@ -199,6 +240,16 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
             self.OverlayCalls.Add($"settext:{slot}");
             self.Slots[slot] = context.Request.Query["text"]!;
             return Results.Text(self.SetTextResponse);
+        });
+
+        app.MapPost("/axis-cgi/siren_and_light.cgi", async (HttpContext context) =>
+        {
+            if (self!.SirenFailure is { } status)
+                return Results.StatusCode(status);
+            if (!Authorized(context))
+                return Results.StatusCode(401);
+            using var body = await JsonDocument.ParseAsync(context.Request.Body);
+            return new AxisJsonResult(self.Siren(body.RootElement));
         });
 
         bool Authorized(HttpContext context)

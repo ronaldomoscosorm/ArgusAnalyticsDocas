@@ -51,8 +51,10 @@ public partial class DockMappingService : IDockMappingService
             throw new ArgumentException("Informe a doca (até 50 caracteres).");
         if (validToUtc is { } end && end <= validFromUtc)
             throw new ArgumentException("O fim da vigência deve ser posterior ao início.");
-        if (!await _db.Cameras.AnyAsync(x => x.Id == cameraId, cancellationToken))
-            throw new KeyNotFoundException($"Câmera {cameraId} não encontrada.");
+        var kind = await _db.Cameras.Where(x => x.Id == cameraId).Select(x => (DeviceKind?)x.Kind).FirstOrDefaultAsync(cancellationToken)
+            ?? throw new KeyNotFoundException($"Câmera {cameraId} não encontrada.");
+        if (kind == DeviceKind.Signal)
+            throw new BusinessRuleException("Este aparelho é um sinalizador: não tem cenários. Ligue-o à doca na tela Sinalizadores.");
 
         if (validToUtc is null && ScenarioTypes.IsCounting(await LatestScenarioTypeAsync(cameraId, scenarioKey, cancellationToken)))
             throw new BusinessRuleException(

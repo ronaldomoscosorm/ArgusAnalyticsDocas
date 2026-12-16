@@ -123,3 +123,13 @@ public enum OverlayKind
     /// <summary>Soma de todas as câmeras do site.</summary>
     Summary = 2
 }
+
+/// <summary>Tipo de aparelho cadastrado em Câmeras.</summary>
+public enum DeviceKind
+{
+    /// <summary>Câmera com analíticos: coleta, docas, overlay e analíticos.</summary>
+    Camera = 0,
+
+    /// <summary>Sinalizador luminoso (ex.: Axis D4200-VE): só recebe a cor das docas, sem coleta.</summary>
+    Signal = 1
+}

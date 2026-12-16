@@ -37,8 +37,10 @@ public class CaptureSessionService : ICaptureSessionService
             }
         };
 
-        if (!await _db.Cameras.AnyAsync(x => x.Id == request.CameraId, cancellationToken))
-            throw new KeyNotFoundException($"Câmera {request.CameraId} não encontrada.");
+        var kind = await _db.Cameras.Where(x => x.Id == request.CameraId).Select(x => (DeviceKind?)x.Kind).FirstOrDefaultAsync(cancellationToken)
+            ?? throw new KeyNotFoundException($"Câmera {request.CameraId} não encontrada.");
+        if (kind == DeviceKind.Signal)
+            throw new BusinessRuleException("Este aparelho é um sinalizador: não tem coleta.");
         if (request.RetentionDays is < 1)
             throw new ArgumentException("Retenção deve ser de pelo menos 1 dia, ou sem exclusão automática.");
 

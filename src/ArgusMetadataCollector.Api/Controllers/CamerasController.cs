@@ -63,8 +63,26 @@ public class CamerasController : BaseApiController
     public async Task<IActionResult> CreateAsync([FromBody] CreateCameraRequest request, CancellationToken cancellationToken)
     {
         _logger.LogInformation("POST /api/cameras | nome={Name} host={Host} | TraceId={TraceId}", request.Name, request.Host, CurrentTraceId);
-        var camera = await _cameras.CreateAsync(request.Name, request.Host, request.RtspPort, request.HttpsPort, cancellationToken);
-        return StatusCode(StatusCodes.Status201Created, Success(CameraDto.From(camera, null), "Câmera cadastrada."));
+        var camera = await _cameras.CreateAsync(request.Name, request.Host, request.RtspPort, request.HttpsPort, request.Kind, cancellationToken);
+        return StatusCode(StatusCodes.Status201Created, Success(CameraDto.From(camera, null),
+            camera.Kind == Core.Models.DeviceKind.Signal ? "Sinalizador cadastrado." : "Câmera cadastrada."));
+    }
+
+    [HttpPut("{id:int}/kind")]
+    [SwaggerOperation(Summary = "Muda o tipo do aparelho (câmera ou sinalizador)",
+        Description = "Mantém credencial, certificado e configurações. Sinalizador não tem coleta, cenários nem overlay; para virar sinalizador, o aparelho não pode ter coleta em andamento, vínculo de doca vigente nem overlay. Para voltar a câmera, não pode estar em uso na tela Sinalizadores (409).",
+        OperationId = "SetCameraKind")]
+    [ProducesResponseType(typeof(ApiResponse<CameraDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status409Conflict)]
+    public async Task<IActionResult> SetKindAsync([SwaggerParameter("Id da câmera.", Required = true)] int id,
+        [FromBody] SetCameraKindRequest request, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("PUT /api/cameras/{CameraId}/kind | tipo={Kind} | TraceId={TraceId}", id, request.Kind, CurrentTraceId);
+        var camera = await _cameras.SetKindAsync(id, request.Kind, cancellationToken);
+        var users = await _credentials.ListUserNamesAsync(cancellationToken);
+        return Ok(Success(CameraDto.From(camera, users.GetValueOrDefault(id)),
+            camera.Kind == Core.Models.DeviceKind.Signal ? "Aparelho marcado como sinalizador." : "Aparelho marcado como câmera."));
     }
 
     [HttpPut("{id:int}/credential")]

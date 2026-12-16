@@ -12,6 +12,7 @@ import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatDuration, formatNumber, formatUtcBR } from "@/lib/dateBR";
 import type { DockStayEnd, DockStayFilters } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const ALL = "all";
 
@@ -31,7 +32,7 @@ const localInput = (d: Date) => {
 
 /** Permanência por doca calculada pelo coletor a partir da contagem dos cenários vinculados. */
 const DockStays = () => {
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   const mappings = useQuery({ queryKey: ["docks", "mappings", "all"], queryFn: () => collectorApi.dockMappings() });
   const [cameraId, setCameraId] = useState(ALL);
   const [dock, setDock] = useState(ALL);

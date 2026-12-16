@@ -1,3 +1,5 @@
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+
 namespace RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 
 /// <summary>Câmera Axis cadastrada.</summary>
@@ -9,6 +11,9 @@ public class Camera
     public string Host { get; set; } = string.Empty;
     public int RtspPort { get; set; } = 554;
     public int HttpsPort { get; set; } = 443;
+
+    /// <summary>Câmera (coleta) ou sinalizador (só recebe a cor das docas).</summary>
+    public DeviceKind Kind { get; set; }
 
     /// <summary>Certificado/CA confiável em PEM, quando cadastrado.</summary>
     public string? TrustedCertificatePem { get; set; }

@@ -82,7 +82,7 @@ public static class CommandLine
     {
         var camera = await sp.GetRequiredService<ICameraService>().CreateAsync(
             Required(o, "name"), Required(o, "host"),
-            Int(o, "rtsp-port") ?? 554, Int(o, "https-port") ?? 443, ct);
+            Int(o, "rtsp-port") ?? 554, Int(o, "https-port") ?? 443, cancellationToken: ct);
         Console.WriteLine($"Câmera {camera.Id} cadastrada: {camera.Name} ({camera.Host}, RTSP {camera.RtspPort}).");
         Console.WriteLine($"Próximo passo: camera credential --name \"{camera.Name}\" --user <usuário>");
         return 0;

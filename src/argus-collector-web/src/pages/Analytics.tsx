@@ -12,6 +12,7 @@ import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatDuration, formatNumber, formatUtcBR } from "@/lib/dateBR";
 import type { AnalyticsFilters, AnalyticsReport, AnalyticsRule, AnalyticsRuleKind } from "@/lib/types";
+import { onlyCameras } from "@/lib/types";
 
 const ALL = "all";
 
@@ -98,7 +99,7 @@ const FlowCards = ({ data }: { data: AnalyticsReport }) => {
 
 /** Indicadores de qualquer regra de analítico, de qualquer câmera, medidos pelo que a regra publica. */
 const Analytics = () => {
-  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras });
+  const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   const [cameraId, setCameraId] = useState(ALL);
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
