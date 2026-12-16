@@ -10,6 +10,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
    as permanências e replica para o Supabase. Tem API local, interface React e exportação.
    A partir da 1.0.15: analíticos por regra (tela **Analíticos**) e textos escritos no vídeo das câmeras (tela **Overlay**):
    contagem de pessoas e, desde a 1.0.17, alarme e tempo das docas e texto livre.
+   A partir da 1.0.18: **sinalizadores** das docas (Axis D4200-VE), cuja cor acompanha a faixa (tela **Sinalizadores**).
 2. **Supabase (projeto "Docas")**: réplica, indicadores, separação por cliente e site, contagem de pessoas.
 3. **Painel Lovable "Dockside Yard Radar"**: lê só as views e as RPCs do Supabase.
 
@@ -22,17 +23,19 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.17** (13/12/2026, na `main` pelo merge `9bbc5a4`, ainda sem tag; a última tag é a `v1.0.15`).
-  Overlay com texto livre, alarme e tempo das docas. Inclui a 1.0.16, que corrige as permanências duplicadas na réplica.
-  - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-1.0.17-atualizacao.zip` (só programas e
-    interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-1.0.17-win-x64.zip` (instalação completa).
-  - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. A 1.0.15 traz
-    migrações do banco local (`PeopleOverlay`, `OverlayManualReset`); a 1.0.16 e a 1.0.17 não trazem nenhuma.
+- **Versão atual do coletor: 1.0.21** (16/12/2026, ramo `claude/sinalizador-d4200`; a última tag é a `v1.0.15`).
+  - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
+    1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
+  - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
+    interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
+  - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`) e 1.0.20 (`DeviceKind`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
-  - Teste: Windows DESKTOP-MB82VKE, **1.0.16** (desde 13/12/2026), docas (D01).
+  - Teste: Windows DESKTOP-MB82VKE, docas (D01). Recebeu a 1.0.19 em 15/12/2026, com o sinalizador D4200-VE da D01
+    (172.16.0.221) testado e funcionando; confirmar se já está na 1.0.20 ou 1.0.21.
   - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
     não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
 - **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
@@ -88,6 +91,21 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - A contagem de pessoas já apareceu no vídeo de uma câmera real (12/12/2026). Alarme e tempo das docas e texto livre:
   **testados só com câmera simulada**.
 
+## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
+
+- Um sinalizador (ex.: Axis D4200-VE) por doca. O aparelho é cadastrado em **Câmeras** com o tipo **Sinalizador**
+  (1.0.20): fica fora das listas de câmeras, não aceita coleta nem vínculo de doca e o teste de conexão pula o RTSP.
+  O vínculo com a doca é feito na tela **Sinalizadores**, não em Docas.
+- A cor vem do mesmo cálculo do alarme do overlay (`DockStatusService`, recalculado a cada 10 s, com a tolerância de 30 s).
+  O ciclo roda a cada 2 s: na troca, apaga o perfil anterior e acende o novo; a cada 60 s confere o aparelho e reacende.
+- Perfis criados no próprio aparelho. Padrão: `Verde fixo` (livre), `<faixa> fixo` por faixa e `Verde fixo` sem dados
+  (escolha do usuário: indica livre mesmo com veículo quando a coleta para). Doca desativada ou sinalizador desligado apagam.
+- **API do D4200-VE** (VAPIX, `/axis-cgi/siren_and_light.cgi`, conferida no aparelho em 15/12/2026):
+  `getProfiles` devolve o nome em `"name"`; `start` e `stop` recebem `"profile"` (com `"name"` o aparelho responde erro 2104).
+  Erro de permissão vem com HTTP 200 e `"not authorized"`; o usuário precisa de permissão para sirene e luz.
+- **Testar cores** acende cada perfil em sequência (`Signals:DemoStepSeconds`, padrão 5 s) e volta à cor real.
+- Cenários 2 a 5 (tempo na área) **não** devem ser vinculados à D01: a faixa é calculada pelo coletor a partir do cenário 1.
+
 ## Regras de negócio
 
 - **Cores pela duração da permanência:**
@@ -110,6 +128,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - **E-mails de alerta** (Azure Communication Services): implementados e **DESLIGADOS** por decisão do usuário.
   Não ative sem pedido explícito.
 - **Retenção no Supabase:** manter tudo (decisão do usuário). Acompanhar o volume.
+- **Atraso até o painel:** o ciclo completo da réplica roda 30 s depois do fim do anterior e o painel consultava a cada 30 s:
+  até ~2 min atrás do sinalizador. Desde a 1.0.21, o envio leve (`Replication:LiveIntervalSeconds`, 5 s) publica só a última
+  permanência de cada doca quando muda o que o painel mostra; o painel consulta a situação a cada 5 s (Lovable `e09feac`).
 
 ## Indicadores de eficiência (dez/2026)
 
@@ -135,12 +156,13 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 13/12/2026)
+## Pendências (atualizado em 16/12/2026)
 
-**Coletor 1.0.17**
-1. Atualizar o DESKTOP-MB82VKE (teste) de 1.0.16 para 1.0.17 e conferir a interface, a réplica e as migrações
-   do banco local. Só depois atualizar o cliente.
-2. Cliente com contagem de pessoas (1.0.9 → 1.0.17): cadastrar cliente e site em `org`, ligar o coletor ao site,
+**Coletor 1.0.21**
+1. Atualizar o DESKTOP-MB82VKE para a 1.0.21, marcar o D4200 como **Sinalizador** (botão "Tornar sinalizador") e medir
+   o tempo entre a troca de cor no sinalizador e no painel publicado. Só depois atualizar o cliente.
+   - O teste de integração do envio leve com Postgres real (`ARGUS_TEST_PG`) ainda não rodou; o SQL foi validado à parte.
+2. Cliente com contagem de pessoas (1.0.9 → 1.0.21): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
 3. Validar numa câmera real o alarme e o tempo da D01, e se o texto volta depois de reiniciar a câmera.
 4. Avaliar o acesso restrito para o coletor do cliente: hoje ele provavelmente usa o usuário administrador do banco.
@@ -150,7 +172,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 **Painel e Supabase**
 5. Lovable fase 1 (`docs/lovable-fase1-sites.md`): enviada; conferir o resultado e se o painel sem login ficou idêntico.
 6. Aplicar `permissoes-docas-site.sql` e cumprir os pré-requisitos de `docs/lovable-fase2-login.md` antes da fase 2.
-7. Publicar o Lovable (Publish → Update) e conferir `/indicadores`: impressão/PDF, celular, filtros de período.
+7. Publicar o Lovable (Publish → Update): leva o painel a 5 s (`e09feac`). Conferir `/indicadores`: impressão/PDF, celular, filtros.
 8. Trocar a senha do banco do Supabase. Ela foi exposta no chat.
 9. Avaliar tornar o repositório privado: ele expõe a URL do Supabase Docas e o IP da câmera de teste.
 
@@ -160,7 +182,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   entrada, 1.0.16), instalado em 13/12/2026. Falta confirmar em uso real uma permanência de mais de 12 h em um único registro. As duplicatas já gravadas continuam no banco; `permanencias-suspeitas.sql` as une na leitura.
 10. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
 11. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
-12. Vincular os cenários 2 a 5 à D01. Conferir em `argus.dock_mappings`.
+12. Trocar a senha do usuário do D4200-VE: ela apareceu no chat em 15/12/2026; atualizar no botão Credencial.
 13. Quedas de detecção do Object Analytics:
     - o que revisar: área, filtros, classe `vehicle`, cenário `occupancyInArea`;
     - sensor da porta da doca na entrada digital da câmera.
@@ -175,6 +197,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
 - Separação por cliente e site e contagem de pessoas aplicadas no Supabase Docas.
 - Coletor 1.0.17 na `main`, com a 1.0.16 incluída.
+- Sinalizador D4200-VE da D01 funcionando no teste (15/12/2026), com Testar e Testar cores.
 
 ## Cuidados
 
