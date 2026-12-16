@@ -192,6 +192,33 @@ public sealed class ReplicaWriter
             P("drops", stays.Select(x => x.DropsMerged).ToArray()), P("longest", stays.Select(x => x.LongestDropSeconds).ToArray()));
     }
 
+    /// <summary>
+    /// Envio leve: grava por cima a última permanência de cada doca e apaga as abertas que deixaram de existir (descartadas por durarem
+    /// menos que o mínimo). Não toca no restante; o ciclo completo de <see cref="ReplaceStaysAsync"/> corrige qualquer diferença.
+    /// </summary>
+    public Task UpsertLiveStaysAsync(IReadOnlyList<DockStay> stays, IReadOnlyList<(int CameraId, string DockCode, DateTime StartUtc)> vanished,
+        DockStayParameters parameters, DateTime nowUtc, CancellationToken cancellationToken) => ExecuteAsync("""
+            delete from argus.dock_stays d where d.collector_id = @c and d.end_status = 'Open'
+                and exists (select 1 from unnest(@gone_camera, @gone_dock, @gone_start) as g(camera, dock, start)
+                            where g.camera = d.camera_id and g.dock = d.dock_code and g.start = d.start_utc);
+            insert into argus.dock_stays (collector_id, camera_id, dock_code, start_utc, end_utc, duration_seconds, level, end_status, start_uncertain,
+                drops_merged, longest_drop_seconds, gap_tolerance_seconds, minimum_duration_seconds, updated_at_utc)
+            select @c, s.camera, s.dock, s.start, s.end_utc, s.duration, s.level, s.end_status, s.uncertain, s.drops, s.longest, @tolerance, @minimum, @now
+            from unnest(@camera, @dock, @start, @end, @duration, @level, @end_status, @uncertain, @drops, @longest)
+                as s(camera, dock, start, end_utc, duration, level, end_status, uncertain, drops, longest)
+            on conflict (collector_id, camera_id, dock_code, start_utc) do update set end_utc = excluded.end_utc, duration_seconds = excluded.duration_seconds,
+                level = excluded.level, end_status = excluded.end_status, start_uncertain = excluded.start_uncertain, drops_merged = excluded.drops_merged,
+                longest_drop_seconds = excluded.longest_drop_seconds, updated_at_utc = excluded.updated_at_utc
+            """, cancellationToken,
+            P("now", Utc(nowUtc)), P("tolerance", parameters.GapToleranceSeconds), P("minimum", parameters.MinimumDurationSeconds),
+            P("gone_camera", vanished.Select(x => x.CameraId).ToArray()), P("gone_dock", vanished.Select(x => x.DockCode).ToArray()),
+            P("gone_start", vanished.Select(x => Utc(x.StartUtc)).ToArray()),
+            P("camera", stays.Select(x => x.CameraId).ToArray()), P("dock", stays.Select(x => x.DockCode).ToArray()),
+            P("start", stays.Select(x => Utc(x.StartUtc)).ToArray()), P("end", stays.Select(x => Utc(x.EndUtc)).ToArray()),
+            P("duration", stays.Select(x => x.DurationSeconds).ToArray()), P("level", stays.Select(x => x.Level).ToArray()),
+            P("end_status", stays.Select(x => x.End.ToString()).ToArray()), P("uncertain", stays.Select(x => x.StartUncertain).ToArray()),
+            P("drops", stays.Select(x => x.DropsMerged).ToArray()), P("longest", stays.Select(x => x.LongestDropSeconds).ToArray()));
+
     private async Task ExecuteAsync(string sql, CancellationToken cancellationToken, params NpgsqlParameter[] parameters)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);

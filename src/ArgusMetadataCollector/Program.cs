@@ -48,6 +48,7 @@ try
     builder.Services.AddHostedService<RetentionWorker>();
     builder.Services.AddHostedService<DockAlertWorker>();
     builder.Services.AddHostedService<ReplicationWorker>();
+    builder.Services.AddHostedService<LiveReplicationWorker>();
     builder.Services.AddHostedService<OverlayWorker>();
     builder.Services.AddHostedService<SignalWorker>();
 

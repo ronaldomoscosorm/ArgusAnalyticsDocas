@@ -81,6 +81,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<INotificationService, NotificationService>();
         services.AddScoped<IDockAlertService, DockAlertService>();
         services.AddSingleton<ReplicaStayTracker>();
+        services.AddSingleton<LiveStayState>();
         services.AddScoped<IReplicationService, ReplicationService>();
         services.AddSingleton<PeopleCountingCursor>();
         services.AddSingleton<OverlayRuntime>();

@@ -8,6 +8,7 @@ using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Docks;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
+using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 using RMTecnologia.ArgusMetadataCollector.Core.Security;
 
 namespace RMTecnologia.ArgusMetadataCollector.Core.Replication;
@@ -22,14 +23,21 @@ public class ReplicationService : IReplicationService
     private readonly ISecretProtector _protector;
     private readonly IDockStayService _stays;
     private readonly ReplicaStayTracker _tracker;
+    private readonly IDockStatusService _dockStatus;
+    private readonly DockStatusCache _dockCache;
+    private readonly LiveStayState _live;
     private readonly ReplicationSettings _settings;
     private readonly DockStaySettings _staySettings;
     private readonly TimeProvider _time;
     private readonly ILogger<ReplicationService> _logger;
 
-    public ReplicationService(CollectorDbContext db, ISecretProtector protector, IDockStayService stays, ReplicaStayTracker tracker, IOptions<ReplicationSettings> settings,
+    public ReplicationService(CollectorDbContext db, ISecretProtector protector, IDockStayService stays, ReplicaStayTracker tracker,
+        IDockStatusService dockStatus, DockStatusCache dockCache, LiveStayState live, IOptions<ReplicationSettings> settings,
         IOptions<DockStaySettings> staySettings, TimeProvider time, ILogger<ReplicationService> logger)
     {
+        _dockStatus = dockStatus ?? throw new ArgumentNullException(nameof(dockStatus));
+        _dockCache = dockCache ?? throw new ArgumentNullException(nameof(dockCache));
+        _live = live ?? throw new ArgumentNullException(nameof(live));
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _protector = protector ?? throw new ArgumentNullException(nameof(protector));
         _stays = stays ?? throw new ArgumentNullException(nameof(stays));
@@ -159,6 +167,71 @@ public class ReplicationService : IReplicationService
         }
     }
 
+    /// <inheritdoc />
+    public async Task<int?> PublishLiveAsync(CancellationToken cancellationToken = default)
+    {
+        if (_settings.LiveIntervalSeconds <= 0)
+            return null;
+        var target = await _db.ReplicationTargets.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
+        // A estrutura e o acesso restrito são conferidos pelo ciclo completo; até lá, nada é enviado.
+        if (target is not { Enabled: true, ProtectedConnectionString: not null } || _schemaEnsuredFor != target.DisplayTarget)
+            return null;
+
+        await _dockStatus.GetAsync(new HashSet<int>(), cancellationToken);
+        var now = _time.GetUtcNow().UtcDateTime;
+        var all = _dockCache.Stays;
+        var latest = all.GroupBy(s => (s.CameraId, s.DockCode)).Select(g => g.MaxBy(s => s.StartUtc)!)
+            .Where(s => s.End == DockStayEnd.Open || s.EndUtc >= now.AddMinutes(-10)).ToList();
+
+        if (!await _live.Gate.WaitAsync(0, cancellationToken))
+            return null;
+        string? connectionString = null;
+        try
+        {
+            var changed = latest.Where(s => !_live.Published.TryGetValue((s.CameraId, s.DockCode), out var sent) || !SameForPanel(sent, s)).ToList();
+            var present = all.Select(s => (s.CameraId, s.DockCode, s.StartUtc)).ToHashSet();
+            var vanished = _live.Published.Values.Where(p => p.End == DockStayEnd.Open && !present.Contains((p.CameraId, p.DockCode, p.StartUtc)))
+                .Select(p => (p.CameraId, p.DockCode, p.StartUtc)).ToList();
+            if (changed.Count == 0 && vanished.Count == 0)
+                return 0;
+
+            connectionString = Decrypt(target);
+            var cs = connectionString;
+            var source = _live.Source($"{cs}|{target.RootCertificatePem}",
+                () => PostgresTarget.CreateDataSource(cs, target.RootCertificatePem, _settings.CommandTimeoutSeconds));
+            var levels = _staySettings.Levels.Length > 0 ? _staySettings.Levels : DockStaySettings.DefaultLevels;
+            var parameters = new DockStayParameters(_staySettings.GapToleranceSeconds, _staySettings.MinimumDurationSeconds, _staySettings.MaxSilenceSeconds,
+                _staySettings.CountItemName, levels.ToList());
+            await new ReplicaWriter(source, target.CollectorId).UpsertLiveStaysAsync(changed, vanished, parameters, now, cancellationToken);
+
+            foreach (var gone in vanished)
+                if (_live.Published.TryGetValue((gone.CameraId, gone.DockCode), out var sent) && sent.StartUtc == gone.StartUtc)
+                    _live.Published.Remove((gone.CameraId, gone.DockCode));
+            foreach (var stay in changed)
+                _live.Published[(stay.CameraId, stay.DockCode)] = stay;
+            if (_live.LastError is not null)
+                _logger.LogInformation("Envio leve das docas ao Supabase normalizado");
+            _live.LastError = null;
+            return changed.Count + vanished.Count;
+        }
+        catch (Exception ex) when (IsRemoteFailure(ex))
+        {
+            var message = connectionString is null ? ex.Message : Describe(ex, connectionString);
+            if (_live.LastError != message)
+                _logger.LogWarning("Envio leve das docas ao Supabase falhou; o ciclo completo continua: {Error}", message);
+            _live.LastError = message;
+            return null;
+        }
+        finally
+        {
+            _live.Gate.Release();
+        }
+    }
+
+    /// <summary>Muda o que o painel mostra: início, situação, faixa e, depois de fechada, o fim.</summary>
+    private static bool SameForPanel(DockStay sent, DockStay now) =>
+        sent.StartUtc == now.StartUtc && sent.End == now.End && sent.Level == now.Level && (now.End == DockStayEnd.Open || sent.EndUtc == now.EndUtc);
+
     private async Task<ReplicationRunResult> SendAsync(ReplicationTarget target, string connectionString, DateTime now, CancellationToken cancellationToken)
     {
         await using var dataSource = PostgresTarget.CreateDataSource(connectionString, target.RootCertificatePem, _settings.CommandTimeoutSeconds);
@@ -210,7 +283,16 @@ public class ReplicationService : IReplicationService
         }
 
         var stays = await _tracker.ComputeAsync(_stays, mappings, _staySettings, window, target.LastSuccessUtc, now, cancellationToken);
-        await writer.ReplaceStaysAsync(stays, now, cancellationToken);
+        await _live.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            await writer.ReplaceStaysAsync(stays, now, cancellationToken);
+            _live.Invalidate();
+        }
+        finally
+        {
+            _live.Gate.Release();
+        }
         _tracker.Commit(stays, mappings);
 
         return new ReplicationRunResult(events, sessions.Count, stays.Stays.Count, notifications.Count, more);
