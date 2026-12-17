@@ -6,6 +6,7 @@ using RMTecnologia.ArgusMetadataCollector.Api.Models;
 using RMTecnologia.ArgusMetadataCollector.Api.Security;
 using RMTecnologia.ArgusMetadataCollector.Core.Docks;
 using RMTecnologia.ArgusMetadataCollector.Core.Helpers;
+using RMTecnologia.ArgusMetadataCollector.Core.Plates;
 using Swashbuckle.AspNetCore.Annotations;
 
 namespace RMTecnologia.ArgusMetadataCollector.Api.Controllers;
@@ -22,22 +23,26 @@ public class DockStaysController : BaseApiController
 Quedas a zero de até `gapToleranceSeconds` não encerram a permanência; ocupações menores que `minimumDurationSeconds` são descartadas.
 A faixa (Amarelo, Laranja, Vermelho, Roxo) vem da duração calculada, não dos alertas da câmera.
 `end`: Closed (esvaziou), Open (ocupada no último dado) ou Interrupted (dados pararam de chegar). `startUncertain`: começou na primeira leitura disponível.
-Sem vínculo cenário → doca, a doca não aparece. O período usa o horário de recebimento; até 31 dias.";
+Sem vínculo cenário → doca, a doca não aparece. O período usa o horário de recebimento; até 31 dias.
+`plate`: placa do AXIS License Plate Verifier lida na doca (vínculo câmera LPV → doca), pela regra de `Plates:StayMatchWindowSeconds`;
+`distinctPlates` > 1 indica mais de uma placa lida na doca durante a permanência.";
 
     private readonly IDockStayService _stays;
+    private readonly IPlateService _plates;
     private readonly TimeProvider _time;
     private readonly ILogger<DockStaysController> _logger;
 
-    public DockStaysController(IDockStayService stays, TimeProvider time, ILogger<DockStaysController> logger)
+    public DockStaysController(IDockStayService stays, IPlateService plates, TimeProvider time, ILogger<DockStaysController> logger)
     {
         _stays = stays ?? throw new ArgumentNullException(nameof(stays));
+        _plates = plates ?? throw new ArgumentNullException(nameof(plates));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
     }
 
     [HttpGet]
     [SwaggerOperation(Summary = "Calcula as permanências por doca", Description = Rules, OperationId = "ListDockStays")]
-    [ProducesResponseType(typeof(ApiResponse<DockStayReport>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<DockStayReportDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> ListAsync([FromQuery] DockStayRequest request, CancellationToken cancellationToken)
     {
@@ -45,7 +50,10 @@ Sem vínculo cenário → doca, a doca não aparece. O período usa o horário d
             return BadRequest(Failure<object>(error));
         _logger.LogInformation("GET /api/dock-stays | {@Request} | TraceId={TraceId}", request, CurrentTraceId);
         var report = await _stays.ComputeAsync(query, cancellationToken);
-        return Ok(Success(report, $"{report.Stays.Count} permanência(s) em {report.Docks.Count} doca(s).", report.Stays.Count));
+        var plates = await _plates.MatchStaysAsync(report.Stays, cancellationToken);
+        var dto = new DockStayReportDto(report.FromUtc, report.ToUtc, report.Parameters, report.Docks,
+            report.Stays.Select(s => DockStayWithPlate.From(s, plates)).ToList());
+        return Ok(Success(dto, $"{report.Stays.Count} permanência(s) em {report.Docks.Count} doca(s).", report.Stays.Count));
     }
 
     [HttpGet("export/csv")]

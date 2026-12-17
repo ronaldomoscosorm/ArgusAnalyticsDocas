@@ -12,6 +12,7 @@ using RMTecnologia.ArgusMetadataCollector.Core.Events;
 using RMTecnologia.ArgusMetadataCollector.Core.Export;
 using RMTecnologia.ArgusMetadataCollector.Core.Notifications;
 using RMTecnologia.ArgusMetadataCollector.Core.Overlay;
+using RMTecnologia.ArgusMetadataCollector.Core.Plates;
 using RMTecnologia.ArgusMetadataCollector.Core.Signals;
 using RMTecnologia.ArgusMetadataCollector.Core.Replication;
 using RMTecnologia.ArgusMetadataCollector.Core.Vapix;
@@ -29,7 +30,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registra banco SQLite, parser, importação, câmeras e sessões de coleta.
-    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c> e <c>SignalWorker</c> como hosted services.
+    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
     /// <c>baseDirectory</c> resolve <see cref="StorageSettings.DatabasePath"/> relativo.
     /// </summary>
     public static IServiceCollection AddCollectorCore(this IServiceCollection services, IConfiguration configuration, string baseDirectory)
@@ -43,6 +44,7 @@ public static class ServiceCollectionExtensions
         services.Configure<ReplicationSettings>(configuration.GetSection("Replication"));
         services.Configure<OverlaySettings>(configuration.GetSection("Overlay"));
         services.Configure<SignalSettings>(configuration.GetSection("Signals"));
+        services.Configure<PlateSettings>(configuration.GetSection("Plates"));
         services.TryAddSingleton(TimeProvider.System);
 
         var storage = configuration.GetSection("Storage").Get<StorageSettings>() ?? new StorageSettings();
@@ -91,6 +93,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOverlayService, OverlayService>();
         services.AddSingleton<SignalRuntime>();
         services.AddScoped<ISignalService, SignalService>();
+        services.AddSingleton<PlateTriggerState>();
+        services.AddScoped<IPlateService, PlateService>();
 
         return services;
     }

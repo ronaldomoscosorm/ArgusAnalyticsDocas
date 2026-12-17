@@ -1,9 +1,12 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Models;
 using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 using RMTecnologia.ArgusMetadataCollector.Core.Parsing;
+using RMTecnologia.ArgusMetadataCollector.Core.Plates;
 
 namespace RMTecnologia.ArgusMetadataCollector.Core.Services;
 
@@ -13,12 +16,15 @@ public class MessageProcessingService : IMessageProcessingService
     private readonly CollectorDbContext _db;
     private readonly IOnvifMetadataParser _parser;
     private readonly ILogger<MessageProcessingService> _logger;
+    private readonly PlateSettings _plates;
 
-    public MessageProcessingService(CollectorDbContext db, IOnvifMetadataParser parser, ILogger<MessageProcessingService> logger)
+    public MessageProcessingService(CollectorDbContext db, IOnvifMetadataParser parser, ILogger<MessageProcessingService> logger,
+        IOptions<PlateSettings>? plates = null)
     {
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _parser = parser ?? throw new ArgumentNullException(nameof(parser));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+        _plates = plates?.Value ?? new PlateSettings();
     }
 
     /// <inheritdoc />
@@ -45,6 +51,19 @@ public class MessageProcessingService : IMessageProcessingService
 
         var events = parsed?.Records.Select(r => ToEntity(raw, r)).ToList() ?? new List<MetadataEvent>();
         _db.MetadataEvents.AddRange(events);
+
+        // Leituras de placa do LPV: refeitas junto com os eventos da mensagem.
+        if (raw.ParseStatus != ParseStatus.Pending)
+            await _db.PlateReads.Where(x => x.RawMessageId == rawMessageId).ExecuteDeleteAsync(cancellationToken);
+        var plates = events.Select(e => PlateReadExtractor.Extract(e, _plates)).OfType<PlateRead>().ToList();
+        if (plates.Count > 0)
+        {
+            var cameras = plates.Where(p => p.CameraId is not null).Select(p => p.CameraId!.Value).Distinct().ToList();
+            var links = await _db.PlateDockLinks.AsNoTracking().Where(l => cameras.Contains(l.CameraId)).ToListAsync(cancellationToken);
+            foreach (var plate in plates)
+                PlateLinkResolver.Apply(links, plate);
+            _db.PlateReads.AddRange(plates);
+        }
 
         raw.ParseStatus = parsed is null ? ParseStatus.Failed : ParseStatus.Parsed;
         raw.ParseError = error;

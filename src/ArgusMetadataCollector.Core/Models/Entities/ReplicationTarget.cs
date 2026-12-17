@@ -26,6 +26,9 @@ public class ReplicationTarget
     /// <summary>Último alerta enviado (Id local).</summary>
     public long LastNotificationId { get; set; }
 
+    /// <summary>Última leitura de placa enviada. Volta para trás quando a doca de leituras antigas muda (vínculo novo ou encerrado).</summary>
+    public long LastPlateReadId { get; set; }
+
     public long EventsReplicated { get; set; }
     public DateTime? LastSuccessUtc { get; set; }
     public DateTime? LastAttemptUtc { get; set; }

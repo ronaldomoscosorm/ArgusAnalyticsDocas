@@ -275,6 +275,8 @@ export type DockStayEnd = "Closed" | "Open" | "Interrupted";
 export type DockStay = {
   cameraId: number; dockCode: string; startUtc: string; endUtc: string; durationSeconds: number; level: string | null;
   end: DockStayEnd; startUncertain: boolean; dropsMerged: number; longestDropSeconds: number;
+  /** Placa lida na doca (License Plate Verifier); nula sem leitura. */
+  plate?: string | null; plateReadAtUtc?: string | null; distinctPlates?: number;
 };
 export type DockStaySummary = {
   cameraId: number; dockCode: string; scenarios: string[]; countSamples: number; ignoredSamples: number; stays: number;
@@ -284,6 +286,17 @@ export type DockStayReport = {
   fromUtc: string; toUtc: string; docks: DockStaySummary[]; stays: DockStay[];
   parameters: { gapToleranceSeconds: number; minimumDurationSeconds: number; maxSilenceSeconds: number; countItemName: string; levels: { name: string; fromSeconds: number }[] };
 };
+export type PlateRead = {
+  id: number; cameraId: number | null; cameraName: string | null; timeUtc: string; plate: string; eventType: string | null; country: string | null;
+  region: string | null; area: string | null; direction: string | null; listName: string | null; confidence: number | null; vehicleId: string | null;
+  dockCode: string | null; topic: string | null;
+};
+export type PlateReadPage = { total: number; reads: PlateRead[] };
+export type PlateReadFilters = { from?: string; to?: string; cameraId?: number; dockCode?: string; plate?: string; linked?: boolean; limit?: number };
+export type PlateDockLink = {
+  id: number; cameraId: number; area: string | null; dockCode: string; startCapture: boolean; validFromUtc: string; validToUtc: string | null; active: boolean;
+};
+
 export type DockStayFilters = { cameraId?: number; dockCode?: string; from?: string; to?: string; gapToleranceSeconds?: number; minimumDurationSeconds?: number };
 
 export type NotificationChannel = {

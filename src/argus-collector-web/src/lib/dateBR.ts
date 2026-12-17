@@ -35,3 +35,12 @@ export const formatBytes = (bytes: number | null | undefined): string => {
 };
 
 export const formatNumber = (n: number | null | undefined): string => (n ?? 0).toLocaleString("pt-BR");
+
+/** Valor para `<input type="datetime-local">` no horário do navegador (yyyy-MM-ddTHH:mm). */
+export const toLocalInput = (d: Date): string => {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+/** `toLocalInput` de algumas horas atrás (filtros "últimas 24 h"). */
+export const localInputHoursAgo = (hours: number, nowMs = Date.now()): string => toLocalInput(new Date(nowMs - hours * 3600 * 1000));

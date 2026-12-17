@@ -18,6 +18,7 @@ public class ReplicationService : IReplicationService
 {
     private static readonly SemaphoreSlim RunLock = new(1, 1);
     private static string? _schemaEnsuredFor;
+    private static bool _platesUnavailableLogged;
 
     private readonly CollectorDbContext _db;
     private readonly ISecretProtector _protector;
@@ -46,6 +47,39 @@ public class ReplicationService : IReplicationService
         _staySettings = staySettings?.Value ?? throw new ArgumentNullException(nameof(staySettings));
         _time = time ?? throw new ArgumentNullException(nameof(time));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    /// <summary>Vínculos e leituras de placa. Sem permissão nas tabelas de placas (acesso restrito antigo), não envia e não falha.</summary>
+    private async Task ReplicatePlatesAsync(ReplicaWriter writer, ReplicationTarget target, int batchSize, CancellationToken cancellationToken)
+    {
+        if (!await writer.CanWritePlatesAsync(cancellationToken))
+        {
+            if (!_platesUnavailableLogged)
+                _logger.LogWarning("Réplica: sem permissão nas tabelas de placas do Supabase; as placas ficam só no coletor. Rode de novo o script do acesso restrito");
+            _platesUnavailableLogged = true;
+            return;
+        }
+        _platesUnavailableLogged = false;
+
+        await writer.SyncPlateLinksAsync(await _db.PlateDockLinks.AsNoTracking().OrderBy(x => x.Id).ToListAsync(cancellationToken), cancellationToken);
+        for (var i = 0; i < Math.Max(1, _settings.MaxBatchesPerCycle); i++)
+        {
+            var last = target.LastPlateReadId;
+            var batch = await _db.PlateReads.AsNoTracking().Where(x => x.Id > last).OrderBy(x => x.Id).Take(batchSize).ToListAsync(cancellationToken);
+            if (batch.Count == 0)
+                break;
+            await writer.UpsertPlateReadsAsync(batch, cancellationToken);
+            // A doca pode ter sido refeita durante o envio (cursor recuado): nunca avança sobre um recuo.
+            var sent = batch[^1].Id;
+            await _db.ReplicationTargets.Where(x => x.Id == target.Id && x.LastPlateReadId == last)
+                .ExecuteUpdateAsync(x => x.SetProperty(t => t.LastPlateReadId, sent), cancellationToken);
+            target.LastPlateReadId = await _db.ReplicationTargets.Where(x => x.Id == target.Id).Select(x => x.LastPlateReadId).FirstAsync(cancellationToken);
+            var entry = _db.Entry(target);
+            if (entry.State != EntityState.Detached)
+                entry.Property(x => x.LastPlateReadId).IsModified = false;
+            if (batch.Count < batchSize)
+                break;
+        }
     }
 
     /// <inheritdoc />
@@ -270,6 +304,8 @@ public class ReplicationService : IReplicationService
             events += batch.Count;
             more = batch.Count == batchSize;
         }
+
+        await ReplicatePlatesAsync(writer, target, batchSize, cancellationToken);
 
         var window = TimeSpan.FromHours(Math.Clamp(_settings.RecentWindowHours, 1, 24 * 7));
         var from = now - window;

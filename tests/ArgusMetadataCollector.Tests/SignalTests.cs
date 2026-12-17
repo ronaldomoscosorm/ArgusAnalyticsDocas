@@ -42,7 +42,9 @@ public class SignalTests
         public static async Task<Site> StartAsync()
         {
             var site = new Site();
-            site.Db = await TestDatabase.CreateAsync(configure: s => s.AddSingleton<TimeProvider>(site.Time));
+            // Tolerância fixa em 30 s: os tempos destes testes foram escritos para ela e não dependem do padrão do coletor.
+            site.Db = await TestDatabase.CreateAsync(new Dictionary<string, string?> { ["DockStays:GapToleranceSeconds"] = "30" },
+                s => s.AddSingleton<TimeProvider>(site.Time));
             (site.CameraId, site.Camera) = await site.AddAsync("Doca 1", session: true);
             (site.DeviceId, site.Device) = await site.AddAsync("D4200 doca 1", session: false, DeviceKind.Signal);
             await using var scope = site.Db.Scope();

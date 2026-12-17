@@ -77,11 +77,18 @@ grant usage on schema argus to argus_collector;
 grant select, insert, update on argus.collectors, argus.capture_sessions, argus.dock_notifications to argus_collector;
 grant select, insert on argus.metadata_events to argus_collector;
 grant select, insert, update, delete on argus.cameras, argus.dock_mappings, argus.docks, argus.dock_stays to argus_collector;
+-- Placas (coletor 1.0.22+): só se as tabelas já existem (placas-lpv.sql as cria).
+do $$ begin
+  if to_regclass('argus.plate_reads') is not null then grant select, insert, update on argus.plate_reads to argus_collector; end if;
+  if to_regclass('argus.plate_dock_links') is not null then grant select, insert, update, delete on argus.plate_dock_links to argus_collector; end if;
+end $$;
 
 do $$
 declare t text; c text;
 begin
-  foreach t in array array['collectors','cameras','dock_mappings','docks','capture_sessions','metadata_events','dock_stays','dock_notifications'] loop
+  foreach t in array array['collectors','cameras','dock_mappings','docks','capture_sessions','metadata_events','dock_stays','dock_notifications',
+                           'plate_reads','plate_dock_links'] loop
+    continue when to_regclass('argus.' || t) is null;
     c := case t when 'collectors' then 'id' else 'collector_id' end;
     execute format('drop policy if exists collector_own on argus.%I', t);
     execute format('create policy collector_own on argus.%I for all to argus_collector using (%I = (select org.login_collector())) with check (%I = (select org.login_collector()))', t, c, c);

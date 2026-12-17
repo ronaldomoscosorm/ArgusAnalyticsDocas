@@ -7,9 +7,12 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 /// </remarks>
 public class DockStaySettings
 {
-    /// <summary>Queda máxima da contagem a zero, em segundos, que não encerra a permanência. Padrão: 30, o mesmo tempo da regra Verde da câmera.</summary>
-    /// <remarks>Absorve perdas momentâneas de detecção do veículo parado. Valores altos juntam trocas rápidas de veículo.</remarks>
-    public int GapToleranceSeconds { get; set; } = 30;
+    /// <summary>Queda máxima da contagem a zero, em segundos, que não encerra a permanência. Padrão: 60.</summary>
+    /// <remarks>
+    /// Absorve perdas momentâneas de detecção do veículo parado: em 17/12/2026 a câmera perdeu o caminhão parado por 32 a 39 s e, com 30 s,
+    /// a permanência era cortada. Custo: a doca só é dada como livre 60 s depois da saída, e trocas de veículo em menos de 60 s são unidas.
+    /// </remarks>
+    public int GapToleranceSeconds { get; set; } = 60;
 
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>

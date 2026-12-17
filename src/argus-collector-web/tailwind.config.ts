@@ -2,7 +2,7 @@ import type { Config } from "tailwindcss";
 import tailwindcssAnimate from "tailwindcss-animate";
 
 /**
- * Configuração Tailwind para Coletor de Metadados AXIS.
+ * Configuração Tailwind do Argus Collector.
  *
  * A cor primária é controlada pela variável CSS `--primary` em
  * src/index.css. Para mudar a marca, edite a variável lá — não
@@ -29,6 +29,10 @@ export default {
         primary: {
           DEFAULT: "hsl(var(--primary))",
           foreground: "hsl(var(--primary-foreground))",
+        },
+        brand: {
+          DEFAULT: "hsl(var(--brand))",
+          foreground: "hsl(var(--brand-foreground))",
         },
         secondary: {
           DEFAULT: "hsl(var(--secondary))",

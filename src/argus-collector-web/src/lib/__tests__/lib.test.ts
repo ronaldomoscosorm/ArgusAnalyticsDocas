@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { formatBytes, formatDuration, formatUtcBR } from "@/lib/dateBR";
+import { formatBytes, formatDuration, formatUtcBR, localInputHoursAgo, toLocalInput } from "@/lib/dateBR";
 import { ApiError, apiGet, buildUrl } from "@/lib/apiClient";
 
 describe("dateBR", () => {
@@ -12,6 +12,12 @@ describe("dateBR", () => {
     expect(formatDuration(3725)).toBe("01:02:05");
     expect(formatDuration(90061)).toBe("1d 01:01:01");
     expect(formatBytes(1536)).toBe("1,5 KB");
+  });
+
+  it("monta o valor do campo datetime-local no horário do navegador", () => {
+    expect(toLocalInput(new Date(2026, 0, 5, 7, 3))).toBe("2026-01-05T07:03");
+    const now = new Date(2026, 11, 16, 15, 30).getTime();
+    expect(localInputHoursAgo(24, now)).toBe("2026-12-15T15:30");
   });
 });
 

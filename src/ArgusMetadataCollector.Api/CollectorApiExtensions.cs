@@ -33,7 +33,8 @@ public static class CollectorApiExtensions
         ("notifications", "Alertas por e-mail"),
         ("replication", "Réplica no Supabase"),
         ("overlays", "Overlay nas câmeras"),
-        ("signals", "Sinalizadores das docas")
+        ("signals", "Sinalizadores das docas"),
+        ("plates", "Placas (License Plate Verifier)")
     };
 
     /// <summary>Controllers, Swagger, autenticação condicional e CORS. Requer <c>AddCollectorCore</c>.</summary>

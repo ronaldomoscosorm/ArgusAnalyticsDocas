@@ -132,7 +132,7 @@ public class ReplicationTests
         Assert.Equal(1, await Count("select count(*) from argus.dock_stays where dock_code = 'D01' and level = 'Amarelo'"));
         Assert.Equal(1520, await Count("select count(*) from argus.metadata_events where items @> '[{\"name\":\"total\"}]'"));
         Assert.Equal(1, await Count("select count(*) from argus.docks where dock_code = 'D01' and not enabled"));
-        Assert.Equal(9, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
+        Assert.Equal(11, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
     }
 
     /// <summary>Mesma variável ARGUS_TEST_PG: permanências mais longas que a janela recalculada continuam em uma linha só até o fechamento.</summary>
@@ -271,20 +271,22 @@ public class ReplicationTests
         async Task<string?> StatusAsync() => (string?)await new NpgsqlCommand(
             "select end_status || ' ' || coalesce(level, '-') from argus.dock_stays where dock_code = 'D01' order by start_utc desc limit 1", check).ExecuteScalarAsync();
 
-        async Task<int?> PublishAsync(int from, int to, bool occupied)
+        // Eventos em ordem no tempo: de "startAgo" segundos atrás, um por segundo, durante "seconds".
+        var now = DateTime.UtcNow;
+        async Task<int?> PublishAsync(int startAgo, int seconds, bool occupied)
         {
             await using var scope = db.Scope();
             var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
-            AddEvents(ctx, cameraId, DateTime.UtcNow.AddSeconds(-(to - from)), 0, to - from, occupied);
+            AddEvents(ctx, cameraId, now.AddSeconds(-startAgo), 0, seconds, occupied);
             await ctx.SaveChangesAsync();
             db.Provider.GetRequiredService<Core.Overlay.DockStatusCache>().ComputedAtUtc = null;
             return await scope.ServiceProvider.GetRequiredService<IReplicationService>().PublishLiveAsync();
         }
 
-        Assert.Equal(1, await PublishAsync(0, 90, occupied: true));                  // Aberta há 90 s: Amarelo, sem ciclo completo.
+        Assert.Equal(1, await PublishAsync(152, 90, occupied: true));                // Ocupada por 90 s: Amarelo, sem ciclo completo.
         Assert.Equal("Open Amarelo", await StatusAsync());
-        Assert.Equal(0, await PublishAsync(0, 1, occupied: true));                   // Nada mudou para o painel: nada é enviado.
-        Assert.Equal(1, await PublishAsync(0, 60, occupied: false));                 // Vazia além da tolerância: fechada.
+        Assert.Equal(0, await PublishAsync(62, 1, occupied: true));                  // Nada mudou para o painel: nada é enviado.
+        Assert.Equal(1, await PublishAsync(61, 60, occupied: false));                // Vazia além da tolerância: fechada.
         Assert.StartsWith("Closed", await StatusAsync());
     }
 

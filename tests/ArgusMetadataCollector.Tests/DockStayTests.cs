@@ -126,7 +126,7 @@ public class DockStayTests
         Assert.Equal(DockStayEnd.Open, brt[1].End);
         Assert.True(result.Stays.All(s => s.LongestDropSeconds <= 5));
 
-        var green = DockStayCalculator.Compute(1, "D01", samples, Parameters(new DockStaySettings().GapToleranceSeconds, 60)).Stays;
+        var green = DockStayCalculator.Compute(1, "D01", samples, Parameters(30, 60)).Stays;
         Assert.Equal(new[] { ("07:59:38", "08:27:18"), ("08:28:12", "aberta") },
             green.Select(s => (s.StartUtc.AddHours(-3).ToString("HH:mm:ss"), s.End == DockStayEnd.Open ? "aberta" : s.EndUtc.AddHours(-3).ToString("HH:mm:ss"))));
     }
@@ -181,7 +181,7 @@ public class DockStayTests
         Assert.Equal(new[] { "1", "2" }, summary.Scenarios);
         Assert.Equal(1, summary.IgnoredSamples);
         Assert.Equal(T0, summary.FirstDataUtc);
-        Assert.Equal(30, report.Parameters.GapToleranceSeconds);
+        Assert.Equal(60, report.Parameters.GapToleranceSeconds); // Padrão do coletor desde 17/12/2026.
 
         using var csv = new MemoryStream();
         await stays.WriteCsvAsync(report, csv);
@@ -190,7 +190,7 @@ public class DockStayTests
         Assert.Equal(2, lines.Count);
         Assert.StartsWith("camera_id;dock_code;start_utc", lines[0]);
         Assert.Contains(";D01;", lines[1]);
-        Assert.Contains(";00:02:30;Amarelo;Closed;true;1;1.0;30;60", lines[1]);
+        Assert.Contains(";00:02:30;Amarelo;Closed;true;1;1.0;60;60", lines[1]);
 
         await Assert.ThrowsAsync<ArgumentException>(() => stays.ComputeAsync(new DockStayQuery(null, null, T0, T0)));
         await Assert.ThrowsAsync<ArgumentException>(() => stays.ComputeAsync(new DockStayQuery(null, null, T0, T0.AddHours(1), 601)));

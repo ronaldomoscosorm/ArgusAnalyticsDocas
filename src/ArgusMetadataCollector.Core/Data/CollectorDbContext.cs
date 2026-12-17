@@ -32,6 +32,8 @@ public class CollectorDbContext : DbContext
     public DbSet<CameraOverlay> CameraOverlays => Set<CameraOverlay>();
     public DbSet<DockSignal> DockSignals => Set<DockSignal>();
     public DbSet<PeopleCounter> PeopleCounters => Set<PeopleCounter>();
+    public DbSet<PlateRead> PlateReads => Set<PlateRead>();
+    public DbSet<PlateDockLink> PlateDockLinks => Set<PlateDockLink>();
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
