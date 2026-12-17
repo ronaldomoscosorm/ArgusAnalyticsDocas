@@ -160,6 +160,8 @@ public sealed class ReplicaWriter
     /// <summary>
     /// Substitui as permanências que começam a partir do início do ciclo (ou da entrada da que está em andamento na doca) pelo cálculo
     /// atual: as abertas são atualizadas e as que deixaram de existir (ocupação curta que não passou da duração mínima) são removidas.
+    /// Nas docas recalculadas desde a entrada, também sai a linha que começa antes dessa entrada e ainda a cobre: é a mesma permanência
+    /// gravada com outro início (mudança de versão ou de configuração), e ficaria duplicada.
     /// </summary>
     public Task ReplaceStaysAsync(ReplicaStayBatch batch, DateTime nowUtc, CancellationToken cancellationToken)
     {
@@ -167,8 +169,11 @@ public sealed class ReplicaWriter
         var stays = batch.Stays;
         return ExecuteAsync("""
             delete from argus.dock_stays d where d.collector_id = @c
-                and d.start_utc >= coalesce((select min(f.start) from unnest(@from_camera, @from_dock, @from_start) as f(camera, dock, start)
-                                             where f.camera = d.camera_id and f.dock = d.dock_code), @from)
+                and (d.start_utc >= coalesce((select min(f.start) from unnest(@from_camera, @from_dock, @from_start) as f(camera, dock, start)
+                                              where f.camera = d.camera_id and f.dock = d.dock_code), @from)
+                     -- Doca recalculada desde a entrada: a linha que ainda cobre essa entrada é a mesma permanência com o início antigo.
+                     or d.end_utc > (select min(f.start) from unnest(@from_camera, @from_dock, @from_start) as f(camera, dock, start)
+                                     where f.camera = d.camera_id and f.dock = d.dock_code))
                 and not exists (select 1 from unnest(@camera, @dock, @start) as k(camera, dock, start)
                                 where k.camera = d.camera_id and k.dock = d.dock_code and k.start = d.start_utc);
             insert into argus.dock_stays (collector_id, camera_id, dock_code, start_utc, end_utc, duration_seconds, level, end_status, start_uncertain,

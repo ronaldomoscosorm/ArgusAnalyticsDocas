@@ -16,7 +16,7 @@
     <Description>Coleta metadados de câmeras Axis em tempo real e armazena para consulta e exportação.</Description>
     <Company>R&amp;M Tecnologia</Company>
     <Copyright>Copyright © 2026 R&amp;M Tecnologia</Copyright>
-    <Version>1.0.23</Version>
+    <Version>1.0.24</Version>
   </PropertyGroup>
 
   <ItemGroup>

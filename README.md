@@ -262,7 +262,7 @@ O SQLite local continua sendo o banco principal; a réplica copia os dados para 
 - **Acesso restrito (1.0.12):** para separar clientes no mesmo projeto, cada coletor pode usar um usuário próprio do banco, criado com `docs/acesso-coletor-restrito.sql`. Com ele, o coletor não cria tabelas e só grava e lê os próprios dados. O usuário fica ligado ao primeiro coletor que o usar.
 - O esquema `argus` não é exposto pela API REST do Supabase e tem RLS ligado sem políticas: só o usuário do banco lê e grava.
 - Tabelas: `collectors`, `cameras`, `dock_mappings`, `capture_sessions`, `metadata_events` (itens em `items` jsonb), `dock_stays`, `dock_notifications`, `plate_reads` e `plate_dock_links` (1.0.22). Todas as chaves incluem `collector_id`, que identifica a instalação.
-- Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar).
+- Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar). Se o recálculo mudar a entrada de uma permanência que atravessa o início dessa janela (troca de versão ou de configuração), a linha com a entrada antiga é removida.
 - Não são enviados: mensagens brutas (XML), credenciais, certificados e configurações de e-mail. A retenção local não apaga dados no Supabase.
 - Volume: cerca de 1 KB por evento; com a D01 (~100 mil eventos por dia), ~100 MB por dia.
 

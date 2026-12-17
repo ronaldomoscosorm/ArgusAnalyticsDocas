@@ -23,11 +23,13 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.23** (17/12/2026, ramo `claude/qualidade-deteccao`). A 1.0.22 está na `main` (tag `v1.0.22`).
+- **Versão atual do coletor: 1.0.24** (17/12/2026). A 1.0.23 está na `main` (tag `v1.0.23`) e instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
-    1.0.23: tela **Qualidade** (checagens da detecção por regras fixas, `DetectionQualityAnalyzer`).
+    1.0.23: tela **Qualidade** (checagens da detecção por regras fixas, `DetectionQualityAnalyzer`) e filtro de registros isolados.
+    1.0.24: a réplica apaga a linha de `dock_stays` com o início antigo quando a entrada de uma permanência muda (evita duplicado
+    depois de troca de versão ou de configuração).
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
