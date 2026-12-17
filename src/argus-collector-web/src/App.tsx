@@ -13,6 +13,7 @@ import Notifications from "@/pages/Notifications";
 import Overlays from "@/pages/Overlays";
 import Signals from "@/pages/Signals";
 import Plates from "@/pages/Plates";
+import Quality from "@/pages/Quality";
 import Replication from "@/pages/Replication";
 import Events from "@/pages/Events";
 import Imports from "@/pages/Imports";
@@ -36,6 +37,7 @@ function App() {
         <Route path="/overlay" element={<Overlays />} />
         <Route path="/sinalizadores" element={<Signals />} />
         <Route path="/placas" element={<Plates />} />
+        <Route path="/qualidade" element={<Quality />} />
         <Route path="/supabase" element={<Replication />} />
         <Route path="/importacao" element={<Imports />} />
         <Route path="/diagnostico" element={<Diagnostics />} />

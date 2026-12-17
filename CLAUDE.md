@@ -23,10 +23,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.22** (16/12/2026, ramo `claude/placas-lpv`). A 1.0.21 está na `main` (tag `v1.0.21`).
+- **Versão atual do coletor: 1.0.23** (17/12/2026, ramo `claude/qualidade-deteccao`). A 1.0.22 está na `main` (tag `v1.0.22`).
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
-    1.0.22: placas do AXIS License Plate Verifier (tela **Placas**).
+    1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
+    1.0.23: tela **Qualidade** (checagens da detecção por regras fixas, `DetectionQualityAnalyzer`).
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -35,8 +36,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
-  - Teste: Windows DESKTOP-MB82VKE, docas (D01). Recebeu a 1.0.19 em 15/12/2026, com o sinalizador D4200-VE da D01
-    (172.16.0.221) testado e funcionando; confirmar se já está na 1.0.20 ou 1.0.21.
+  - Teste: Windows DESKTOP-MB82VKE, docas (D01), com o sinalizador D4200-VE (172.16.0.221). Rodou a 1.0.19 até
+    17/12/2026 05:39 e está na **1.0.22** desde 05:51 desse dia (conferido no log e no Supabase). Tolerância de 60 s.
   - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
     não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
 - **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
@@ -125,6 +126,10 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
     parado por 32 a 39 s e cortava a permanência. A doca só fica livre (Verde) 60 s depois da saída.
   - Duração mínima: 60 s.
   - Silêncio máximo: 120 s.
+  - Registros isolados (1.0.23, `IsolatedPresenceFilter`): presença com menos de 3 s (`IsolatedMaxSeconds`), com 15 s de vaga vazia
+    antes e depois (`IsolatedGapSeconds`) **e** vazio além da tolerância de um dos lados, não conta (empilhadeira cruzando a vaga).
+    Não usar a regra simples "3 s / 15 s dos dois lados": na D01 ela cortaria 3 permanências reais em 28 h. O filtro não separa
+    dois caminhões quando todas as pausas são menores que a tolerância.
 - `ScenarioANY` não pode ser vinculado a uma doca. Desde a 1.0.12, regra de contagem (CrosslineCounting) também não:
   o total é acumulado e não indica doca ocupada.
 - **E-mails de alerta** (Azure Communication Services): implementados e **DESLIGADOS** por decisão do usuário.
@@ -147,6 +152,14 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   "ativar a coleta dos metadados" foi a interpretação adotada; confirmar com o usuário.
 - Supabase: `docs/placas-lpv.sql` (**não aplicado**) cria as views e libera as placas **só com login** (LGPD); o painel sem
   login não vê placas. Testado em Postgres local com funções `org` simuladas.
+
+## Qualidade da detecção (coletor 1.0.23)
+
+- Decisão do usuário (17/12/2026): o coletor gera as análises sozinho. Etapa 1, feita: regras fixas no coletor, sem IA nem internet
+  (`Core/Quality`, tela **Qualidade**, `GET /api/quality`). Etapa 2, **não feita**: resumo em linguagem natural pela API do Claude,
+  opcional e desligado por padrão, enviando só números agregados (nada de eventos brutos nem placas).
+- As regras vieram da investigação de 17/12 na D01: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
+  detecção instável e veículos cruzando a vaga. A IA não entra no caminho em tempo real (cor do sinalizador e permanência).
 
 ## Indicadores de eficiência (dez/2026)
 

@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -62,6 +62,7 @@ export const collectorApi = {
   startSignalDemo: (dockCode: string) => apiSend<SignalOverview>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
   stopSignalDemo: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
   testSignal: (dockCode: string) => apiSend<string>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/test`),
+  quality: (filters: QualityFilters) => data(apiGet<DetectionQualityReport>("/api/quality", filters)),
   plateReads: (filters: PlateReadFilters) => data(apiGet<PlateReadPage>("/api/plates/reads", filters)),
   plateLinks: () => data(apiGet<PlateDockLink[]>("/api/plates/links")),
   plateAreas: (cameraId: number) => data(apiGet<string[]>(`/api/cameras/${cameraId}/plate-areas`)),

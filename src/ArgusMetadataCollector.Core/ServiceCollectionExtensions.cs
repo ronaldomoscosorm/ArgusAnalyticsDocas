@@ -45,6 +45,7 @@ public static class ServiceCollectionExtensions
         services.Configure<OverlaySettings>(configuration.GetSection("Overlay"));
         services.Configure<SignalSettings>(configuration.GetSection("Signals"));
         services.Configure<PlateSettings>(configuration.GetSection("Plates"));
+        services.Configure<DetectionQualitySettings>(configuration.GetSection("DetectionQuality"));
         services.TryAddSingleton(TimeProvider.System);
 
         var storage = configuration.GetSection("Storage").Get<StorageSettings>() ?? new StorageSettings();
@@ -95,6 +96,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISignalService, SignalService>();
         services.AddSingleton<PlateTriggerState>();
         services.AddScoped<IPlateService, PlateService>();
+        services.AddScoped<Quality.IDetectionQualityService, Quality.DetectionQualityService>();
 
         return services;
     }
