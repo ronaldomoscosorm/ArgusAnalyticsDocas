@@ -11,6 +11,11 @@ public interface IDockStayService
     /// <exception cref="ArgumentException">Período ou parâmetros inválidos.</exception>
     Task<DockStayReport> ComputeAsync(DockStayQuery query, CancellationToken cancellationToken = default);
 
+    /// <summary>
+    /// Leituras de contagem de cada doca no período, como entram no cálculo: só cenários vinculados à doca no horário do evento.
+    /// </summary>
+    Task<IReadOnlyList<DockSamples>> LoadSamplesAsync(DockStayQuery query, string? countItemName = null, CancellationToken cancellationToken = default);
+
     /// <summary>CSV (UTF-8 com BOM, separador ";") com uma linha por permanência e os parâmetros usados.</summary>
     Task WriteCsvAsync(DockStayReport report, Stream output, CancellationToken cancellationToken = default);
 }
@@ -37,3 +42,8 @@ public sealed record DockStayReport(DateTime FromUtc, DateTime ToUtc, DockStayPa
 /// <param name="LastDataUtc">Último evento dos cenários da doca no período.</param>
 public sealed record DockStaySummary(int CameraId, string DockCode, IReadOnlyList<string> Scenarios, int CountSamples, int IgnoredSamples,
     int Stays, int Discarded, double OccupiedSeconds, DateTime? FirstDataUtc, DateTime? LastDataUtc);
+
+/// <summary>Leituras de uma doca no período.</summary>
+/// <param name="Scenarios">Cenários vinculados à doca em algum momento do período.</param>
+/// <param name="IgnoredSamples">Eventos de contagem sem o item de quantidade ou com valor inválido.</param>
+public sealed record DockSamples(int CameraId, string DockCode, IReadOnlyList<string> Scenarios, IReadOnlyList<DockSample> Samples, int IgnoredSamples);

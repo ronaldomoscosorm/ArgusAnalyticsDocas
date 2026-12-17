@@ -53,17 +53,44 @@ public class DockStayService : IDockStayService
             throw new ArgumentException("Duração mínima deve estar entre 0 e 86400 segundos.");
 
         var parameters = new DockStayParameters(tolerance, minimum, _settings.MaxSilenceSeconds, _settings.CountItemName,
-            (_settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels).OrderBy(l => l.FromSeconds).ToList());
+            (_settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels).OrderBy(l => l.FromSeconds).ToList(),
+            _settings.IsolatedMaxSeconds, _settings.IsolatedGapSeconds);
         var dockFilter = string.IsNullOrWhiteSpace(query.DockCode) ? null : query.DockCode.Trim();
 
+        var summaries = new List<DockStaySummary>();
+        var stays = new List<DockStay>();
+        foreach (var dock in await LoadSamplesAsync(query, parameters.CountItemName, cancellationToken))
+        {
+            var result = DockStayCalculator.Compute(dock.CameraId, dock.DockCode, dock.Samples, parameters, query.AsOfUtc);
+            stays.AddRange(result.Stays);
+            summaries.Add(new DockStaySummary(dock.CameraId, dock.DockCode, dock.Scenarios,
+                dock.Samples.Count(s => s.Count is not null), dock.IgnoredSamples, result.Stays.Count, result.Discarded,
+                result.Stays.Sum(s => s.DurationSeconds),
+                dock.Samples.Count == 0 ? null : dock.Samples.Min(s => s.TimeUtc), dock.Samples.Count == 0 ? null : dock.Samples.Max(s => s.TimeUtc)));
+        }
+
+        // O acompanhamento em tempo real repete o cálculo a cada poucos segundos.
+        _logger.Log(query.AsOfUtc is null ? LogLevel.Information : LogLevel.Debug, "Permanências de {From:o} a {To:o} (câmera {CameraId}, doca {Dock}, tolerância {Tolerance}s, mínimo {Minimum}s): {Stays} em {Docks} doca(s)",
+            query.FromUtc, query.ToUtc, query.CameraId, query.DockCode, tolerance, minimum, stays.Count, summaries.Count);
+        return new DockStayReport(query.FromUtc, query.ToUtc, parameters,
+            summaries.OrderBy(s => s.CameraId).ThenBy(s => s.DockCode).ToList(),
+            stays.OrderBy(s => s.StartUtc).ThenBy(s => s.DockCode).ToList());
+    }
+
+    /// <inheritdoc />
+    public async Task<IReadOnlyList<DockSamples>> LoadSamplesAsync(DockStayQuery query, string? countItemName = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(query);
+        var countItem = countItemName ?? _settings.CountItemName;
+        var dockFilter = string.IsNullOrWhiteSpace(query.DockCode) ? null : query.DockCode.Trim();
         var mappings = (await _docks.ListAsync(query.CameraId, cancellationToken))
             .Where(m => m.ValidFromUtc < query.ToUtc && (m.ValidToUtc is null || m.ValidToUtc > query.FromUtc))
             .Where(m => dockFilter is null || string.Equals(m.DockCode, dockFilter, StringComparison.OrdinalIgnoreCase))
             .ToList();
         var resolver = new DockResolver(mappings);
 
-        var summaries = new List<DockStaySummary>();
-        var stays = new List<DockStay>();
+        var docks = new List<DockSamples>();
         foreach (var camera in mappings.GroupBy(m => m.CameraId))
         {
             var keys = camera.Select(m => m.ScenarioKey).Distinct().ToList();
@@ -80,7 +107,7 @@ public class DockStayService : IDockStayService
                     e.AnalyticsEventType,
                     ScenarioType = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == ScenarioTypes.ItemName)
                         .Select(i => i.Value).FirstOrDefault(),
-                    Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == parameters.CountItemName)
+                    Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == countItem)
                         .Select(i => i.Value).FirstOrDefault()
                 })
                 .ToListAsync(cancellationToken);
@@ -105,22 +132,10 @@ public class DockStayService : IDockStayService
                     }
                     samples.Add(new DockSample(e.Time, e.ScenarioKey!, count));
                 }
-
-                var result = DockStayCalculator.Compute(camera.Key, dock.Key, samples, parameters, query.AsOfUtc);
-                stays.AddRange(result.Stays);
-                summaries.Add(new DockStaySummary(camera.Key, dock.Key, dock.Select(m => m.ScenarioKey).Distinct().OrderBy(k => k).ToList(),
-                    samples.Count(s => s.Count is not null), ignored, result.Stays.Count, result.Discarded,
-                    result.Stays.Sum(s => s.DurationSeconds),
-                    samples.Count == 0 ? null : samples.Min(s => s.TimeUtc), samples.Count == 0 ? null : samples.Max(s => s.TimeUtc)));
+                docks.Add(new DockSamples(camera.Key, dock.Key, dock.Select(m => m.ScenarioKey).Distinct().OrderBy(k => k).ToList(), samples, ignored));
             }
         }
-
-        // O acompanhamento em tempo real repete o cálculo a cada poucos segundos.
-        _logger.Log(query.AsOfUtc is null ? LogLevel.Information : LogLevel.Debug, "Permanências de {From:o} a {To:o} (câmera {CameraId}, doca {Dock}, tolerância {Tolerance}s, mínimo {Minimum}s): {Stays} em {Docks} doca(s)",
-            query.FromUtc, query.ToUtc, query.CameraId, dockFilter, tolerance, minimum, stays.Count, summaries.Count);
-        return new DockStayReport(query.FromUtc, query.ToUtc, parameters,
-            summaries.OrderBy(s => s.CameraId).ThenBy(s => s.DockCode).ToList(),
-            stays.OrderBy(s => s.StartUtc).ThenBy(s => s.DockCode).ToList());
+        return docks;
     }
 
     /// <inheritdoc />

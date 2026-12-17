@@ -48,6 +48,7 @@ ArgusAnalytics/
 | Overlay: contagem de pessoas, alarme e tempo das docas e textos livres no vídeo das câmeras, com resumo do site em uma delas, sem depender do Supabase | Feito; testado com câmera simulada, **câmera real não validada** |
 | Sinalizadores das docas (ex.: Axis D4200-VE): a cor do aparelho acompanha a faixa da permanência | Feito; testado com aparelho simulado, **aparelho real não validado** |
 | Placas do AXIS License Plate Verifier pelo stream ONVIF: leituras avulsas ou ligadas às docas, placa na permanência, início da coleta pela placa, réplica | Feito; testado com eventos simulados, **nomes dos campos do LPV não conferidos numa câmera real** |
+| Qualidade da detecção: checagens automáticas por doca (quedas, veículos vizinhos contados, possíveis cortes, falta de dados), tela e API | Feito; testado com eventos simulados, **não conferido com dados reais** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -75,10 +76,12 @@ dotnet ef migrations add <Nome> -o Data/Migrations
 - **`Authentication:*`** — `Enabled` (padrão `false`) exige JWT Bearer; `JwtSecret` (≥ 32 caracteres) deve vir de variável de ambiente (`ArgusMetadataCollector_Authentication__JwtSecret`), nunca do arquivo. Habilite antes de expor a API na rede.
 - **`Retention:*`** — `Enabled` (padrão `true`), `IntervalMinutes` (60) e `BatchSize` (500 mensagens por transação).
 - **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (60), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
+  - **Registros isolados** (`IsolatedMaxSeconds` 3, `IsolatedGapSeconds` 15; `IsolatedMaxSeconds: 0` desliga): uma presença de relance com a vaga vazia, como uma empilhadeira cruzando a área, não conta. Ela é ignorada quando dura menos que `IsolatedMaxSeconds`, tem a vaga vazia por ao menos `IsolatedGapSeconds` antes e depois **e** a vaga já estava vazia além da tolerância antes dela ou continua vazia além da tolerância depois. Presenças de relance com os dois lados dentro da tolerância ficam, porque são iguais às de um caminhão parado que a câmera perde e reencontra. Por isso o filtro não separa dois caminhões quando todas as pausas entre eles são menores que a tolerância.
 - **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `LiveIntervalSeconds` (5: envio leve da última permanência de cada doca, com o mesmo cálculo do sinalizador, para o painel acompanhar a cor em segundos; 0 desliga), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
 - **`Notifications:*`** — monitor de alertas: `PollSeconds` (15), `LookbackHours` (12), `LateGraceMinutes` (15: trocas mais antigas, como com o serviço parado, não geram e-mail), `MaxAttempts` (5) e `SendTimeoutSeconds` (60). Remetente, connection string e destinatários são cadastrados na tela **Notificações**.
 - **`Overlay:*`** — contagem no vídeo: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o texto na câmera e reenvia), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `StaleText` (`SEM DADOS`), `DockFreeText` (`LIVRE`), `DockDisabledText` (`DESATIVADA`), `DockLevelTexts` (nome do alarme por faixa de `DockStays:Levels`), `MaxConcurrentCameras` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Ligar, regras e textos ficam na tela **Overlay**.
 - **`Plates:*`** — placas do License Plate Verifier: `Enabled` (true), `TopicContains` (trechos que identificam o tópico do LPV), `IgnoreInitialized` (true), os nomes aceitos para cada campo (`PlateItems`, `CountryItems`, `RegionItems`, `AreaItems`, `DirectionItems`, `ListItems`, `ConfidenceItems`, `VehicleIdItems`, `EventTypeItems`), `StayMatchWindowSeconds` (300), `TriggeredCaptureMinutes` (120) e `TriggerIntervalSeconds` (2). Ver **Placas**.
+- **`DetectionQuality:*`** — limites das checagens da tela **Qualidade**: `DefaultHours` (24), `OverCountWarnPercent` (1) e `OverCountAlertPercent` (5), `NearLimitRatio` (0,75), `SplitGapSeconds` (180), `FlickerPerHourWarn` (60) e `ShortBlipsWarn` (5).
 - **`Signals:*`** — sinalizadores das docas: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o aparelho e reacende o perfil), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `DemoStepSeconds` (5: tempo de cada cor no teste de cores), `MaxConcurrentDevices` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Aparelhos e perfis ficam na tela **Sinalizadores**.
 - **`Capture:*`** — fila (`QueueCapacity`), reconexão (`InitialReconnectDelayMs`, `MaxReconnectDelayMs` = 30 s), timeouts, keepalive (0 = metade do timeout da câmera) e `AllowBasicAuthentication` (desligado: RTSP só com Digest e, no HTTPS, Basic só com o certificado da câmera validado; ligado: Basic também no RTSP e com validação ignorada, expondo a senha).
 
@@ -172,6 +175,23 @@ A tela **Placas** mostra as leituras do AXIS License Plate Verifier (LPV). Elas 
 - **Separar placas dos eventos gravados** cria as leituras de eventos coletados antes da 1.0.22 ou antes de ajustar `Plates:*`, sem mudar as existentes.
 - A limpeza dos eventos antigos (retenção) não apaga as leituras de placa.
 - Supabase: `argus.plate_reads` e `argus.plate_dock_links`, criadas pelo coletor com o usuário administrador. `docs/placas-lpv.sql` cria as views `v_plate_reads` e `v_dock_stay_plates` e libera a leitura por site **só com login** (placa é dado pessoal); o painel sem login não vê placas. Com o acesso restrito, rode de novo `docs/acesso-coletor-restrito.sql` depois do `placas-lpv.sql`; até lá, as placas ficam só no coletor e o restante da réplica segue.
+
+## Qualidade da detecção
+
+A tela **Qualidade** aponta problemas na detecção de cada doca, com regras fixas sobre os eventos já gravados no banco local. Não usa internet e não altera permanências, cores nem alertas. Atualiza a cada minuto.
+
+| Achado | Quando aparece | O que costuma ser |
+|---|---|---|
+| Mais de um veículo na vaga | a contagem passa de 1 por 1% do tempo ocupado ou mais (alerta a partir de 5%) | área de inclusão alcançando vizinhos; o que conta é o centro do veículo, e área de exclusão fora da de inclusão não tem efeito |
+| Queda perto do limite | a maior queda de detecção chega a 75% da tolerância | uma queda um pouco maior corta a permanência |
+| Possível corte | uma permanência recomeça até 180 s depois da anterior | o mesmo caminhão cortado, ou uma troca rápida: conferir a gravação |
+| Detecção instável | 60 quedas por hora de ocupação ou mais | a câmera perde o veículo parado; a tolerância absorve |
+| Ocupações curtas | 5 ou mais ocupações abaixo da duração mínima | veículos cruzando a vaga |
+| Dados interrompidos | permanência encerrada por falta de eventos | rede ou coleta da câmera |
+| Sem dados | nenhuma contagem no período | coleta parada ou cenário sem vínculo |
+
+- A contagem da doca é a maior entre os cenários vinculados a ela. Trechos sem dados por mais de 120 s não entram nas somas.
+- `GET /api/quality?from=&to=&dockCode=` devolve as mesmas medidas e os achados.
 
 ## Eventos declarados e filtros de tópico
 

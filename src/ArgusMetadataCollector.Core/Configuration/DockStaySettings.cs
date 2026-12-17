@@ -14,6 +14,16 @@ public class DockStaySettings
     /// </remarks>
     public int GapToleranceSeconds { get; set; } = 60;
 
+    /// <summary>
+    /// Presença de relance: uma presença mais curta que este tempo, isolada na vaga vazia, é ignorada (empilhadeira ou veículo cruzando
+    /// a área). Padrão: 3 s; 0 desliga.
+    /// </summary>
+    /// <remarks>Só é ignorada se a vaga já estava vazia além da tolerância antes dela, ou continua vazia além da tolerância depois dela.</remarks>
+    public int IsolatedMaxSeconds { get; set; } = 3;
+
+    /// <summary>Vaga vazia mínima, antes e depois, para a presença de relance ser considerada isolada. Padrão: 15 s.</summary>
+    public int IsolatedGapSeconds { get; set; } = 15;
+
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
     public int MinimumDurationSeconds { get; set; } = 60;

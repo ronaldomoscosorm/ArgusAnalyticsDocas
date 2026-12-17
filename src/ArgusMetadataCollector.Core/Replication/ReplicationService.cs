@@ -235,7 +235,7 @@ public class ReplicationService : IReplicationService
                 () => PostgresTarget.CreateDataSource(cs, target.RootCertificatePem, _settings.CommandTimeoutSeconds));
             var levels = _staySettings.Levels.Length > 0 ? _staySettings.Levels : DockStaySettings.DefaultLevels;
             var parameters = new DockStayParameters(_staySettings.GapToleranceSeconds, _staySettings.MinimumDurationSeconds, _staySettings.MaxSilenceSeconds,
-                _staySettings.CountItemName, levels.ToList());
+                _staySettings.CountItemName, levels.ToList(), _staySettings.IsolatedMaxSeconds, _staySettings.IsolatedGapSeconds);
             await new ReplicaWriter(source, target.CollectorId).UpsertLiveStaysAsync(changed, vanished, parameters, now, cancellationToken);
 
             foreach (var gone in vanished)

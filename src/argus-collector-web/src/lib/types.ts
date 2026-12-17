@@ -297,6 +297,19 @@ export type PlateDockLink = {
   id: number; cameraId: number; area: string | null; dockCode: string; startCapture: boolean; validFromUtc: string; validToUtc: string | null; active: boolean;
 };
 
+export type QualitySeverity = "Ok" | "Warning" | "Alert";
+export type QualityFinding = { code: string; severity: QualitySeverity; message: string; suggestion: string };
+export type DockQuality = {
+  cameraId: number; dockCode: string; stays: number; occupiedSeconds: number; drops: number; dropsPerHour: number; longestDropSeconds: number;
+  zeroSecondsInStays: number; overCountSeconds: number; maxCount: number; shortOccupancies: number; interrupted: number;
+  splits: { endUtc: string; nextStartUtc: string; gapSeconds: number }[]; countSamples: number; lastDataUtc: string | null;
+  severity: QualitySeverity; findings: QualityFinding[];
+};
+export type DetectionQualityReport = {
+  fromUtc: string; toUtc: string; gapToleranceSeconds: number; minimumDurationSeconds: number; severity: QualitySeverity; docks: DockQuality[];
+};
+export type QualityFilters = { from?: string; to?: string; dockCode?: string };
+
 export type DockStayFilters = { cameraId?: number; dockCode?: string; from?: string; to?: string; gapToleranceSeconds?: number; minimumDurationSeconds?: number };
 
 export type NotificationChannel = {

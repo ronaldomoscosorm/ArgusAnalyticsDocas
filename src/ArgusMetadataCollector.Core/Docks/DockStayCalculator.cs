@@ -9,8 +9,10 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
 public readonly record struct DockSample(DateTime TimeUtc, string ScenarioKey, int? Count);
 
 /// <summary>Parâmetros efetivamente usados no cálculo.</summary>
+/// <param name="IsolatedMaxSeconds">Presença de relance: duração abaixo da qual uma presença isolada pode ser ignorada; 0 desliga (ver <see cref="IsolatedPresenceFilter"/>).</param>
+/// <param name="IsolatedGapSeconds">Vaga vazia mínima, antes e depois, para a presença de relance ser considerada isolada.</param>
 public sealed record DockStayParameters(int GapToleranceSeconds, int MinimumDurationSeconds, int MaxSilenceSeconds,
-    string CountItemName, IReadOnlyList<DockStayLevel> Levels);
+    string CountItemName, IReadOnlyList<DockStayLevel> Levels, int IsolatedMaxSeconds = 0, int IsolatedGapSeconds = 0);
 
 /// <summary>Como a permanência terminou.</summary>
 public enum DockStayEnd
@@ -61,6 +63,8 @@ public static class DockStayCalculator
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(parameters);
+        // Presenças de relance com a vaga vazia não abrem nem esticam permanências.
+        samples = IsolatedPresenceFilter.Apply(samples as IReadOnlyList<DockSample> ?? samples.ToList(), parameters, asOfUtc);
 
         var tolerance = TimeSpan.FromSeconds(parameters.GapToleranceSeconds);
         var maxSilence = TimeSpan.FromSeconds(parameters.MaxSilenceSeconds);
