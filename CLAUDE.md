@@ -23,13 +23,14 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.21** (16/12/2026, ramo `claude/sinalizador-d4200`; a última tag é a `v1.0.15`).
+- **Versão atual do coletor: 1.0.22** (16/12/2026, ramo `claude/placas-lpv`). A 1.0.21 está na `main` (tag `v1.0.21`).
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
+    1.0.22: placas do AXIS License Plate Verifier (tela **Placas**).
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`) e 1.0.20 (`DeviceKind`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`) e 1.0.22 (`PlateReads`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -42,7 +43,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 - **Supabase Docas:**
   - ref `hzewajffirtjmoanyfiy`, região us-west-2, plano Pro.
   - O coletor conecta pelo Session pooler (porta 5432) e exige o certificado CA.
-  - Os dados replicados ficam no esquema `argus` (8 tabelas, RLS ligado).
+  - Os dados replicados ficam no esquema `argus` (8 tabelas, RLS ligado; a 1.0.22 cria `plate_reads` e `plate_dock_links`).
 - **Lovable:**
   - Workspace "Ronaldo's Lovable" (`mx9Jq1UjIrgvpf3RN6ij`).
   - Projeto `b40191f6-0d25-4909-9913-55c713c63b7c`.
@@ -96,7 +97,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Um sinalizador (ex.: Axis D4200-VE) por doca. O aparelho é cadastrado em **Câmeras** com o tipo **Sinalizador**
   (1.0.20): fica fora das listas de câmeras, não aceita coleta nem vínculo de doca e o teste de conexão pula o RTSP.
   O vínculo com a doca é feito na tela **Sinalizadores**, não em Docas.
-- A cor vem do mesmo cálculo do alarme do overlay (`DockStatusService`, recalculado a cada 10 s, com a tolerância de 30 s).
+- A cor vem do mesmo cálculo do alarme do overlay (`DockStatusService`, recalculado a cada 10 s, com a tolerância de `DockStays`, 60 s).
   O ciclo roda a cada 2 s: na troca, apaga o perfil anterior e acende o novo; a cada 60 s confere o aparelho e reacende.
 - Perfis criados no próprio aparelho. Padrão: `Verde fixo` (livre), `<faixa> fixo` por faixa e `Verde fixo` sem dados
   (escolha do usuário: indica livre mesmo com veículo quando a coleta para). Doca desativada ou sinalizador desligado apagam.
@@ -120,7 +121,8 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 
 - **Permanência (no coletor):**
   - Começa com `active=1` e termina com `active=0`.
-  - Tolerância de queda (`GapToleranceSeconds`): 30 s.
+  - Tolerância de queda (`GapToleranceSeconds`): **60 s** desde 17/12/2026 (era 30 s). Decisão do usuário: a câmera perdia o caminhão
+    parado por 32 a 39 s e cortava a permanência. A doca só fica livre (Verde) 60 s depois da saída.
   - Duração mínima: 60 s.
   - Silêncio máximo: 120 s.
 - `ScenarioANY` não pode ser vinculado a uma doca. Desde a 1.0.12, regra de contagem (CrosslineCounting) também não:
@@ -131,6 +133,20 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - **Atraso até o painel:** o ciclo completo da réplica roda 30 s depois do fim do anterior e o painel consultava a cada 30 s:
   até ~2 min atrás do sinalizador. Desde a 1.0.21, o envio leve (`Replication:LiveIntervalSeconds`, 5 s) publica só a última
   permanência de cada doca quando muda o que o painel mostra; o painel consulta a situação a cada 5 s (Lovable `e09feac`).
+
+## Placas do AXIS License Plate Verifier (coletor 1.0.22)
+
+- Origem escolhida pelo usuário: o **stream ONVIF** (não o push HTTP do LPV). A coleta da câmera com o LPV precisa receber o
+  tópico do aplicativo. O coletor separa a leitura (`PlateReadExtractor`) no processamento de cada mensagem.
+- **Os nomes dos campos do evento do LPV não foram conferidos**: a documentação da Axis fica na VAPIX Library (login MyAxis)
+  e não havia câmera com LPV. Tópico e campos são configuráveis em `Plates:*`. Ao ter uma câmera, capturar um evento real,
+  conferir os nomes e ajustar os padrões em `PlateSettings` e no teste `PlateTests`.
+- Duas formas, pedido do usuário: placa **avulsa** e placa **ligada à doca** (vínculo câmera LPV + área → doca, com vigência).
+  Ligada, a placa entra na permanência (`PlateStayMatcher`, janela de 300 s; a view `v_dock_stay_plates` usa a mesma regra)
+  e, se o vínculo pede, **inicia a coleta** das câmeras da doca sem coleta (120 min, opções da última coleta). Essa leitura de
+  "ativar a coleta dos metadados" foi a interpretação adotada; confirmar com o usuário.
+- Supabase: `docs/placas-lpv.sql` (**não aplicado**) cria as views e libera as placas **só com login** (LGPD); o painel sem
+  login não vê placas. Testado em Postgres local com funções `org` simuladas.
 
 ## Indicadores de eficiência (dez/2026)
 
@@ -158,10 +174,12 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 16/12/2026)
 
-**Coletor 1.0.21**
+**Coletor 1.0.21 / 1.0.22**
 1. Atualizar o DESKTOP-MB82VKE para a 1.0.21, marcar o D4200 como **Sinalizador** (botão "Tornar sinalizador") e medir
    o tempo entre a troca de cor no sinalizador e no painel publicado. Só depois atualizar o cliente.
-   - O teste de integração do envio leve com Postgres real (`ARGUS_TEST_PG`) ainda não rodou; o SQL foi validado à parte.
+   - Os testes com Postgres real (`ARGUS_TEST_PG`) rodaram em 16/12/2026 num Postgres 17 local no Mac e passaram. O teste do
+     envio leve tinha datas fora de ordem (corrigido no teste; o código estava certo).
+   - 1.0.22 (placas): conferir os campos do LPV numa câmera real; aplicar `docs/placas-lpv.sql`; confirmar a regra de iniciar a coleta.
 2. Cliente com contagem de pessoas (1.0.9 → 1.0.21): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
 3. Validar numa câmera real o alarme e o tempo da D01, e se o texto volta depois de reiniciar a câmera.
@@ -180,7 +198,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Permanências duplicadas na réplica:** até a versão 1.0.15, a permanência que cruzava a janela de 12 h era regravada com outra entrada
   e a original podia ficar `Open`. Corrigido em `ReplicaStayTracker` (recalcula a doca desde a
   entrada, 1.0.16), instalado em 13/12/2026. Falta confirmar em uso real uma permanência de mais de 12 h em um único registro. As duplicatas já gravadas continuam no banco; `permanencias-suspeitas.sql` as une na leitura.
-10. Conferir `GapToleranceSeconds: 30` no `appsettings.json` instalado.
+10. `GapToleranceSeconds: 60` já está no `appsettings.json` do coletor de teste (17/12/2026); a réplica recalculou as últimas 12 h com 60 s.
 11. Câmera: usar "Usar este certificado" e desmarcar "Ignorar validação".
 12. Trocar a senha do usuário do D4200-VE: ela apareceu no chat em 15/12/2026; atualizar no botão Credencial.
 13. Quedas de detecção do Object Analytics:

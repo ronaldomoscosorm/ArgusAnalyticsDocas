@@ -3,12 +3,13 @@
 @tailwind utilities;
 
 /*
- * Tema visual de Coletor de Metadados AXIS.
+ * Tema visual do Argus Collector.
  *
- * A cor primária é definida em `--primary` no formato HSL (sem `hsl()`).
+ * Identidade visual R&M Tecnologia: azul #0F2840 (`--primary`) e laranja #FC5201 (`--brand`), em HSL (sem `hsl()`).
  * Para trocar a cor da marca, calcule o HSL equivalente ao hex desejado:
  *   - https://hslpicker.com/  (cole o hex; copie H S L sem vírgulas, com %)
- *   - O hex configurado neste template é: #1e293b
+ * O laranja é cor de destaque (faixa do cabeçalho, item ativo, foco): texto branco sobre ele tem contraste baixo,
+ * então não use `bg-brand` com texto pequeno.
  *
  * Os demais tokens (background, foreground, muted, etc.) seguem o padrão
  * shadcn/ui em base "slate". Ajuste-os para casar com a marca se necessário.
@@ -22,8 +23,11 @@
     --card: 0 0% 100%;
     --card-foreground: 222 47% 11%;
 
-    --primary: 215 28% 17%;          /* DERIVADO de #1e293b */
+    --primary: 209 62% 15%;          /* azul R&M #0F2840 */
     --primary-foreground: 0 0% 100%;
+
+    --brand: 19 99% 50%;             /* laranja R&M #FC5201 */
+    --brand-foreground: 0 0% 100%;
 
     --secondary: 210 40% 96%;
     --secondary-foreground: 222 47% 11%;
@@ -39,7 +43,7 @@
 
     --border: 214 32% 91%;
     --input: 214 32% 91%;
-    --ring: 215 28% 17%;
+    --ring: 19 99% 50%;
 
     --radius: 0.5rem;
   }
@@ -53,6 +57,9 @@
 
     --primary: 210 40% 98%;
     --primary-foreground: 222 47% 11%;
+
+    --brand: 19 99% 50%;
+    --brand-foreground: 0 0% 100%;
 
     --secondary: 217 33% 17%;
     --secondary-foreground: 210 40% 98%;

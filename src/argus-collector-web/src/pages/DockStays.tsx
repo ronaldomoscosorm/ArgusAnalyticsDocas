@@ -10,7 +10,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { ErrorAlert, Loading, PageHeader } from "@/components/common/Feedback";
 import { collectorApi } from "@/lib/collectorApi";
-import { formatDuration, formatNumber, formatUtcBR } from "@/lib/dateBR";
+import { formatDuration, formatNumber, formatUtcBR, localInputHoursAgo } from "@/lib/dateBR";
 import type { DockStayEnd, DockStayFilters } from "@/lib/types";
 import { onlyCameras } from "@/lib/types";
 
@@ -25,20 +25,15 @@ const LEVEL_CLASS: Record<string, string> = {
 
 const END_LABEL: Record<DockStayEnd, string> = { Closed: "encerrada", Open: "em andamento", Interrupted: "dados interrompidos" };
 
-const localInput = (d: Date) => {
-  const p = (n: number) => String(n).padStart(2, "0");
-  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
-};
-
 /** Permanência por doca calculada pelo coletor a partir da contagem dos cenários vinculados. */
 const DockStays = () => {
   const cameras = useQuery({ queryKey: ["cameras"], queryFn: collectorApi.cameras, select: onlyCameras });
   const mappings = useQuery({ queryKey: ["docks", "mappings", "all"], queryFn: () => collectorApi.dockMappings() });
   const [cameraId, setCameraId] = useState(ALL);
   const [dock, setDock] = useState(ALL);
-  const [from, setFrom] = useState(() => localInput(new Date(Date.now() - 24 * 3600 * 1000)));
+  const [from, setFrom] = useState(() => localInputHoursAgo(24));
   const [to, setTo] = useState("");
-  const [tolerance, setTolerance] = useState("30");
+  const [tolerance, setTolerance] = useState("60");
   const [minimum, setMinimum] = useState("60");
   const [filters, setFilters] = useState<DockStayFilters | null>(null);
 
@@ -99,7 +94,7 @@ const DockStays = () => {
             <div className="space-y-1.5">
               <Label htmlFor="tol">Tolerância (s)</Label>
               <Input id="tol" inputMode="numeric" value={tolerance} onChange={(e) => setTolerance(e.target.value.replace(/\D/g, ""))} />
-              <p className="text-xs text-muted-foreground">Vazio que não encerra a permanência (30 s = regra Verde).</p>
+              <p className="text-xs text-muted-foreground">Tempo vazio que não encerra a permanência (padrão 60 s).</p>
             </div>
             <div className="space-y-1.5">
               <Label htmlFor="min">Duração mínima (s)</Label>
@@ -188,6 +183,7 @@ const DockStays = () => {
                 <TableHeader>
                   <TableRow>
                     <TableHead>Doca</TableHead>
+                    <TableHead>Placa</TableHead>
                     <TableHead>Início</TableHead>
                     <TableHead>Fim</TableHead>
                     <TableHead className="text-right">Duração</TableHead>
@@ -198,11 +194,15 @@ const DockStays = () => {
                 </TableHeader>
                 <TableBody>
                   {data.stays.length === 0 && (
-                    <TableRow><TableCell colSpan={7} className="py-6 text-center text-muted-foreground">Nenhuma permanência no período.</TableCell></TableRow>
+                    <TableRow><TableCell colSpan={8} className="py-6 text-center text-muted-foreground">Nenhuma permanência no período.</TableCell></TableRow>
                   )}
                   {data.stays.map((s) => (
                     <TableRow key={`${s.cameraId}-${s.dockCode}-${s.startUtc}`}>
                       <TableCell className="font-medium">{s.dockCode}</TableCell>
+                      <TableCell className="whitespace-nowrap font-mono">
+                        {s.plate ?? <span className="font-sans text-muted-foreground">—</span>}
+                        {(s.distinctPlates ?? 0) > 1 && <span className="block font-sans text-xs text-muted-foreground">{s.distinctPlates} placas lidas</span>}
+                      </TableCell>
                       <TableCell className="whitespace-nowrap">
                         {formatUtcBR(s.startUtc)}
                         {s.startUncertain && <span className="block text-xs text-muted-foreground">início incerto</span>}

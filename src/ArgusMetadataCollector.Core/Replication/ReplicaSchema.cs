@@ -133,6 +133,42 @@ public static class ReplicaSchema
             last_error text,
             primary key (collector_id, id));
 
+        create table if not exists argus.plate_dock_links (
+            collector_id uuid not null,
+            id int not null,
+            camera_id int not null,
+            area text,
+            dock_code text not null,
+            start_capture boolean not null,
+            valid_from_utc timestamptz not null,
+            valid_to_utc timestamptz,
+            primary key (collector_id, id));
+
+        create table if not exists argus.plate_reads (
+            collector_id uuid not null,
+            id bigint not null,
+            camera_id int,
+            capture_session_id int,
+            time_utc timestamptz not null,
+            received_at_utc timestamptz not null,
+            topic text,
+            plate text not null,
+            plate_normalized text not null,
+            event_type text,
+            country text,
+            region text,
+            area text,
+            direction text,
+            list_name text,
+            confidence double precision,
+            vehicle_id text,
+            dock_code text,
+            plate_dock_link_id int,
+            primary key (collector_id, id));
+        create index if not exists ix_plate_reads_time on argus.plate_reads (collector_id, time_utc);
+        create index if not exists ix_plate_reads_dock_time on argus.plate_reads (collector_id, upper(dock_code), time_utc) where dock_code is not null;
+        create index if not exists ix_plate_reads_plate on argus.plate_reads (plate_normalized);
+
         alter table argus.schema_info enable row level security;
         alter table argus.collectors enable row level security;
         alter table argus.cameras enable row level security;
@@ -142,6 +178,8 @@ public static class ReplicaSchema
         alter table argus.metadata_events enable row level security;
         alter table argus.dock_stays enable row level security;
         alter table argus.dock_notifications enable row level security;
+        alter table argus.plate_dock_links enable row level security;
+        alter table argus.plate_reads enable row level security;
 
         insert into argus.schema_info (id, version) values (1, 2)
         on conflict (id) do update set version = greatest(argus.schema_info.version, excluded.version), updated_at_utc = now();

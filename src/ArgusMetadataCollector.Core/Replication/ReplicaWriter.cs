@@ -219,6 +219,52 @@ public sealed class ReplicaWriter
             P("end_status", stays.Select(x => x.End.ToString()).ToArray()), P("uncertain", stays.Select(x => x.StartUncertain).ToArray()),
             P("drops", stays.Select(x => x.DropsMerged).ToArray()), P("longest", stays.Select(x => x.LongestDropSeconds).ToArray()));
 
+    /// <summary>
+    /// Verdadeiro quando o usuário do banco pode gravar as tabelas de placas. O acesso restrito criado antes da 1.0.22 não tem essas
+    /// permissões: as placas ficam só no coletor até o script do acesso restrito ser rodado de novo, e o restante da réplica segue.
+    /// </summary>
+    public async Task<bool> CanWritePlatesAsync(CancellationToken cancellationToken)
+    {
+        await using var command = _dataSource.CreateCommand("""
+            select to_regclass('argus.plate_reads') is not null and to_regclass('argus.plate_dock_links') is not null
+                and has_table_privilege('argus.plate_reads', 'INSERT, UPDATE') and has_table_privilege('argus.plate_dock_links', 'INSERT, UPDATE, DELETE')
+            """);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>Espelha os vínculos câmera LPV → doca.</summary>
+    public Task SyncPlateLinksAsync(IReadOnlyList<PlateDockLink> links, CancellationToken cancellationToken) =>
+        ExecuteAsync("""
+            insert into argus.plate_dock_links (collector_id, id, camera_id, area, dock_code, start_capture, valid_from_utc, valid_to_utc)
+            select @c, * from unnest(@id, @camera, @area, @dock, @start, @from, @to)
+            on conflict (collector_id, id) do update set camera_id = excluded.camera_id, area = excluded.area, dock_code = excluded.dock_code,
+                start_capture = excluded.start_capture, valid_from_utc = excluded.valid_from_utc, valid_to_utc = excluded.valid_to_utc;
+            delete from argus.plate_dock_links where collector_id = @c and not (id = any(@id));
+            """, cancellationToken,
+            P("id", links.Select(x => x.Id).ToArray()), P("camera", links.Select(x => x.CameraId).ToArray()),
+            P("area", links.Select(x => x.Area).ToArray()), P("dock", links.Select(x => x.DockCode).ToArray()),
+            P("start", links.Select(x => x.StartCapture).ToArray()), P("from", links.Select(x => Utc(x.ValidFromUtc)).ToArray()),
+            P("to", links.Select(x => Utc(x.ValidToUtc)).ToArray()));
+
+    /// <summary>Grava as leituras de placa; a doca de uma leitura já enviada é atualizada (vínculo criado ou encerrado depois).</summary>
+    public Task UpsertPlateReadsAsync(IReadOnlyList<PlateRead> reads, CancellationToken cancellationToken) =>
+        ExecuteAsync("""
+            insert into argus.plate_reads (collector_id, id, camera_id, capture_session_id, time_utc, received_at_utc, topic, plate, plate_normalized,
+                event_type, country, region, area, direction, list_name, confidence, vehicle_id, dock_code, plate_dock_link_id)
+            select @c, * from unnest(@id, @camera, @session, @time, @received, @topic, @plate, @normalized, @type, @country, @region, @area,
+                @direction, @list, @confidence, @vehicle, @dock, @link)
+            on conflict (collector_id, id) do update set dock_code = excluded.dock_code, plate_dock_link_id = excluded.plate_dock_link_id
+            """, cancellationToken,
+            P("id", reads.Select(x => x.Id).ToArray()), P("camera", reads.Select(x => x.CameraId).ToArray()),
+            P("session", reads.Select(x => x.CaptureSessionId).ToArray()), P("time", reads.Select(x => Utc(x.TimeUtc)).ToArray()),
+            P("received", reads.Select(x => Utc(x.ReceivedAtUtc)).ToArray()), P("topic", reads.Select(x => x.Topic).ToArray()),
+            P("plate", reads.Select(x => x.Plate).ToArray()), P("normalized", reads.Select(x => x.PlateNormalized).ToArray()),
+            P("type", reads.Select(x => x.EventType).ToArray()), P("country", reads.Select(x => x.Country).ToArray()),
+            P("region", reads.Select(x => x.Region).ToArray()), P("area", reads.Select(x => x.Area).ToArray()),
+            P("direction", reads.Select(x => x.Direction).ToArray()), P("list", reads.Select(x => x.ListName).ToArray()),
+            P("confidence", reads.Select(x => x.Confidence).ToArray()), P("vehicle", reads.Select(x => x.VehicleId).ToArray()),
+            P("dock", reads.Select(x => x.DockCode).ToArray()), P("link", reads.Select(x => x.PlateDockLinkId).ToArray()));
+
     private async Task ExecuteAsync(string sql, CancellationToken cancellationToken, params NpgsqlParameter[] parameters)
     {
         await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);

@@ -42,7 +42,9 @@ public class OverlayTests
         public static async Task<Site> StartAsync(int cameras)
         {
             var site = new Site();
-            site.Db = await TestDatabase.CreateAsync(configure: s => s.AddSingleton<TimeProvider>(site.Time));
+            // Tolerância fixa em 30 s: os tempos destes testes foram escritos para ela e não dependem do padrão do coletor.
+            site.Db = await TestDatabase.CreateAsync(new Dictionary<string, string?> { ["DockStays:GapToleranceSeconds"] = "30" },
+                s => s.AddSingleton<TimeProvider>(site.Time));
             for (var i = 0; i < cameras; i++)
                 await site.AddCameraAsync($"Porta {i + 1}");
             return site;

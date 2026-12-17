@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -62,6 +62,16 @@ export const collectorApi = {
   startSignalDemo: (dockCode: string) => apiSend<SignalOverview>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
   stopSignalDemo: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
   testSignal: (dockCode: string) => apiSend<string>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/test`),
+  plateReads: (filters: PlateReadFilters) => data(apiGet<PlateReadPage>("/api/plates/reads", filters)),
+  plateLinks: () => data(apiGet<PlateDockLink[]>("/api/plates/links")),
+  plateAreas: (cameraId: number) => data(apiGet<string[]>(`/api/cameras/${cameraId}/plate-areas`)),
+  createPlateLink: (body: { cameraId: number; area?: string; dockCode: string; startCapture: boolean; validFrom?: string }) =>
+    data(apiSend<PlateDockLink>("POST", "/api/plates/links", body)),
+  setPlateLinkStartCapture: (id: number, startCapture: boolean) =>
+    data(apiSend<PlateDockLink>("PUT", `/api/plates/links/${id}/start-capture`, { startCapture })),
+  endPlateLink: (id: number) => data(apiSend<PlateDockLink>("POST", `/api/plates/links/${id}/end`, {})),
+  deletePlateLink: (id: number) => data(apiSend<{ id: number }>("DELETE", `/api/plates/links/${id}`)),
+  backfillPlates: () => data(apiSend<{ created: number }>("POST", "/api/plates/backfill", {})),
   replication: () => data(apiGet<ReplicationStatus>("/api/replication")),
   updateReplication: (body: { enabled: boolean; connectionString?: string; rootCertificatePem?: string; removeConnectionString?: boolean }) =>
     data(apiSend<ReplicationStatus>("PUT", "/api/replication", body)),

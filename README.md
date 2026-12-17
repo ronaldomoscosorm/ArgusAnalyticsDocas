@@ -47,6 +47,7 @@ ArgusAnalytics/
 | Alertas por e-mail (Azure Communication Services) a cada troca de faixa e liberação da doca, destinatários por doca | Feito; **envio real não validado** |
 | Overlay: contagem de pessoas, alarme e tempo das docas e textos livres no vídeo das câmeras, com resumo do site em uma delas, sem depender do Supabase | Feito; testado com câmera simulada, **câmera real não validada** |
 | Sinalizadores das docas (ex.: Axis D4200-VE): a cor do aparelho acompanha a faixa da permanência | Feito; testado com aparelho simulado, **aparelho real não validado** |
+| Placas do AXIS License Plate Verifier pelo stream ONVIF: leituras avulsas ou ligadas às docas, placa na permanência, início da coleta pela placa, réplica | Feito; testado com eventos simulados, **nomes dos campos do LPV não conferidos numa câmera real** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -73,10 +74,11 @@ dotnet ef migrations add <Nome> -o Data/Migrations
 - **`Kestrel:Endpoints:Http:Url`** — endereço da API. Padrão `http://127.0.0.1:5080` (somente a própria máquina).
 - **`Authentication:*`** — `Enabled` (padrão `false`) exige JWT Bearer; `JwtSecret` (≥ 32 caracteres) deve vir de variável de ambiente (`ArgusMetadataCollector_Authentication__JwtSecret`), nunca do arquivo. Habilite antes de expor a API na rede.
 - **`Retention:*`** — `Enabled` (padrão `true`), `IntervalMinutes` (60) e `BatchSize` (500 mensagens por transação).
-- **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (30, igual à regra Verde), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
+- **`DockStays:*`** — permanência por doca: `GapToleranceSeconds` (60), `MinimumDurationSeconds` (60), `MaxSilenceSeconds` (120), `CountItemName` (`total`) e `Levels` (faixas por duração; padrão Amarelo 30 s, Laranja 2460 s, Vermelho 3360 s, Roxo 4260 s).
 - **`Replication:*`** — réplica no Supabase: `IntervalSeconds` (30), `LiveIntervalSeconds` (5: envio leve da última permanência de cada doca, com o mesmo cálculo do sinalizador, para o painel acompanhar a cor em segundos; 0 desliga), `BatchSize` (1000 eventos), `MaxBatchesPerCycle` (20), `RecentWindowHours` (12: permanências e alertas recalculados) e `CommandTimeoutSeconds` (60). A connection string é cadastrada na tela **Supabase**.
 - **`Notifications:*`** — monitor de alertas: `PollSeconds` (15), `LookbackHours` (12), `LateGraceMinutes` (15: trocas mais antigas, como com o serviço parado, não geram e-mail), `MaxAttempts` (5) e `SendTimeoutSeconds` (60). Remetente, connection string e destinatários são cadastrados na tela **Notificações**.
 - **`Overlay:*`** — contagem no vídeo: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o texto na câmera e reenvia), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `StaleText` (`SEM DADOS`), `DockFreeText` (`LIVRE`), `DockDisabledText` (`DESATIVADA`), `DockLevelTexts` (nome do alarme por faixa de `DockStays:Levels`), `MaxConcurrentCameras` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Ligar, regras e textos ficam na tela **Overlay**.
+- **`Plates:*`** — placas do License Plate Verifier: `Enabled` (true), `TopicContains` (trechos que identificam o tópico do LPV), `IgnoreInitialized` (true), os nomes aceitos para cada campo (`PlateItems`, `CountryItems`, `RegionItems`, `AreaItems`, `DirectionItems`, `ListItems`, `ConfidenceItems`, `VehicleIdItems`, `EventTypeItems`), `StayMatchWindowSeconds` (300), `TriggeredCaptureMinutes` (120) e `TriggerIntervalSeconds` (2). Ver **Placas**.
 - **`Signals:*`** — sinalizadores das docas: `UpdateIntervalSeconds` (2), `RefreshIntervalSeconds` (60: confere o aparelho e reacende o perfil), `RequestTimeoutSeconds` (5), `StaleAfterSeconds` (30), `DemoStepSeconds` (5: tempo de cada cor no teste de cores), `MaxConcurrentDevices` (10) e `MaxRetryDelaySeconds` (60). Sem a seção, valem esses padrões. Aparelhos e perfis ficam na tela **Sinalizadores**.
 - **`Capture:*`** — fila (`QueueCapacity`), reconexão (`InitialReconnectDelayMs`, `MaxReconnectDelayMs` = 30 s), timeouts, keepalive (0 = metade do timeout da câmera) e `AllowBasicAuthentication` (desligado: RTSP só com Digest e, no HTTPS, Basic só com o certificado da câmera validado; ligado: Basic também no RTSP e com validação ignorada, expondo a senha).
 
@@ -157,6 +159,20 @@ A tela **Sinalizadores** acende no sinalizador de cada doca (ex.: Axis D4200-VE)
 - Falha em um aparelho não afeta os outros nem a coleta: as tentativas se espaçam até 60 s; credencial, permissão ou API ausente esperam o máximo.
 - Um aparelho por doca. Perfis acesos por outros sistemas no mesmo aparelho não são alterados, exceto se tiverem o mesmo nome dos configurados aqui.
 
+## Placas (AXIS License Plate Verifier)
+
+A tela **Placas** mostra as leituras do AXIS License Plate Verifier (LPV). Elas chegam pelo mesmo stream de eventos ONVIF das outras câmeras: a coleta da câmera com o LPV precisa estar rodando e receber o tópico do aplicativo (sem filtro de tópico, ou com o tópico do LPV no filtro; confira em **Eventos declarados**).
+
+- O coletor separa a leitura de cada evento cujo tópico contém um dos trechos de `Plates:TopicContains` e que traz a placa. Os nomes dos campos variam com a versão do aplicativo e ficam em `Plates:*Items`: vale o primeiro nome encontrado, sem diferenciar maiúsculas, em Data, depois Key, depois Source. O evento completo continua gravado em **Eventos**.
+- Cada evento do LPV vira uma linha (nova leitura, correção, saída): o mesmo veículo pode aparecer mais de uma vez. Eventos `Initialized` (estado enviado ao conectar) são ignorados.
+- **Avulsa:** sem vínculo, a leitura fica registrada com a câmera, a área, a direção, a lista e a confiança.
+- **Ligada à doca:** em **Placas ligadas às docas**, ligue a câmera com o LPV (e opcionalmente uma área dela) a uma doca que já tenha cenário vinculado. O vínculo tem vigência, como em Docas; o vínculo da área vence o de qualquer área. Criar, encerrar ou excluir um vínculo refaz a doca das leituras já gravadas.
+  - A placa aparece na permanência da doca (tela **Permanências**, coluna Placa): vale a leitura mais recente até 300 s antes da entrada (nunca antes da saída da permanência anterior da mesma doca); sem ela, a primeira leitura depois da entrada, até 300 s. "N placas lidas" indica mais de uma placa diferente na doca durante a permanência.
+  - **Iniciar a coleta da doca:** quando a placa é lida, as câmeras da doca que estiverem sem coleta em andamento começam uma coleta de `TriggeredCaptureMinutes` (120 min), com as opções da última coleta da câmera. Câmera com coleta em andamento não muda. Leituras anteriores ao início do serviço não disparam.
+- **Separar placas dos eventos gravados** cria as leituras de eventos coletados antes da 1.0.22 ou antes de ajustar `Plates:*`, sem mudar as existentes.
+- A limpeza dos eventos antigos (retenção) não apaga as leituras de placa.
+- Supabase: `argus.plate_reads` e `argus.plate_dock_links`, criadas pelo coletor com o usuário administrador. `docs/placas-lpv.sql` cria as views `v_plate_reads` e `v_dock_stay_plates` e libera a leitura por site **só com login** (placa é dado pessoal); o painel sem login não vê placas. Com o acesso restrito, rode de novo `docs/acesso-coletor-restrito.sql` depois do `placas-lpv.sql`; até lá, as placas ficam só no coletor e o restante da réplica segue.
+
 ## Eventos declarados e filtros de tópico
 
 **Câmeras → Eventos → Consultar câmera** chama `GetEventInstances` em `/vapix/services` (HTTPS com a validação TLS da câmera e credencial Digest ou Basic). A resposta original é gravada sempre que muda; consultas sem mudança só atualizam a data de confirmação. A tela lista cada tópico com o nome amigável, a expressão de filtro, se tem estado e os itens Source/Key/Data declarados.
@@ -207,7 +223,7 @@ Na tela **Eventos**, botão **Exportar**: usa os filtros aplicados, sem paginaç
 **Permanências** calcula quanto tempo cada doca ficou ocupada, a partir da contagem de objetos (`total`) dos cenários vinculados em **Docas**, sem depender dos alertas de tempo da câmera. Nada é gravado: o cálculo é feito na consulta.
 
 - A doca está ocupada quando qualquer cenário vinculado a ela conta ao menos um objeto.
-- Quedas a zero de até a **tolerância** (padrão 30 s, o mesmo tempo da regra Verde) não encerram a permanência: absorvem perdas de detecção do veículo parado, que nas coletas chegaram a 29 s, e fazem a saída coincidir com o disparo do Verde. Ocupações menores que a **duração mínima** (padrão 60 s) são descartadas e contadas no resumo. Os dois valores podem ser alterados na tela a cada cálculo.
+- Quedas a zero de até a **tolerância** (padrão 60 s) não encerram a permanência: absorvem perdas de detecção do veículo parado, que chegaram a 39 s em 17/12/2026 (com 30 s a permanência era cortada). A doca só é dada como livre 60 s depois da saída, e trocas de veículo em menos de 60 s são unidas. Ocupações menores que a **duração mínima** (padrão 60 s) são descartadas e contadas no resumo. Os dois valores podem ser alterados na tela a cada cálculo.
 - A **faixa** (Amarelo, Laranja, Vermelho, Roxo) sai da duração calculada.
 - Situação: *encerrada* (esvaziou), *em andamento* (ocupada no último dado; duração mínima conhecida) ou *dados interrompidos* (mais de 120 s sem eventos dos cenários; fim real desconhecido). *Início incerto*: começou na primeira leitura do período ou após interrupção.
 - Os eventos `Initialized` não entram: repetem o estado com o horário da última mudança, que pode ser de dias antes.
@@ -225,7 +241,7 @@ O SQLite local continua sendo o banco principal; a réplica copia os dados para 
 - Fora de localhost a conexão exige TLS com certificado validado. Se o teste acusar certificado, baixe o certificado do projeto (Database → Settings → SSL Configuration) e cole em **Certificado raiz**.
 - **Acesso restrito (1.0.12):** para separar clientes no mesmo projeto, cada coletor pode usar um usuário próprio do banco, criado com `docs/acesso-coletor-restrito.sql`. Com ele, o coletor não cria tabelas e só grava e lê os próprios dados. O usuário fica ligado ao primeiro coletor que o usar.
 - O esquema `argus` não é exposto pela API REST do Supabase e tem RLS ligado sem políticas: só o usuário do banco lê e grava.
-- Tabelas: `collectors`, `cameras`, `dock_mappings`, `capture_sessions`, `metadata_events` (itens em `items` jsonb), `dock_stays`, `dock_notifications`. Todas as chaves incluem `collector_id`, que identifica a instalação.
+- Tabelas: `collectors`, `cameras`, `dock_mappings`, `capture_sessions`, `metadata_events` (itens em `items` jsonb), `dock_stays`, `dock_notifications`, `plate_reads` e `plate_dock_links` (1.0.22). Todas as chaves incluem `collector_id`, que identifica a instalação.
 - Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar).
 - Não são enviados: mensagens brutas (XML), credenciais, certificados e configurações de e-mail. A retenção local não apaga dados no Supabase.
 - Volume: cerca de 1 KB por evento; com a D01 (~100 mil eventos por dia), ~100 MB por dia.
