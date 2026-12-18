@@ -173,15 +173,17 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Coletor: `Core/Shifts` (`ShiftCalculator`, `ShiftStore`, `ShiftConfigService`), `ShiftsController` (`/api/shifts`), tela `/turnos`.
   Usa a connection string da réplica. Tabelas `argus.shift_configs` (JSON por data de início de validade), `argus.shift_overrides`
   (ajuste de um dia) e `argus.shift_config_log`, criadas por `ReplicaSchema` (sem subir `Version`, como as de placas).
-- Supabase: `docs/turnos-turmas.sql`, **NÃO aplicado** (pedir ao usuário antes). Cria `turno_turma`, `v_stays_turno`,
-  `pesquisa_permanencias` e `resumo_turnos`. Testado em Postgres local com `v_dock_stays` simulada; as políticas `lovable_read`
-  (que dependem de `org.visible_collectors()`) **não foram exercitadas**.
+- Supabase: `docs/turnos-turmas.sql`, **aplicado pelo usuário em 18/12/2026** (pode ser rodado de novo). Cria `turno_turma`,
+  `v_stays_turno`, `pesquisa_permanencias`, `resumo_turnos` e `turnos_configurados` (legenda do painel; esta foi acrescentada depois
+  e exige rodar o script de novo). Leitura como `anon` conferida no Supabase real.
 - Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
 - A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
   compara os dois em 850 instantes; ao mudar um, mude o outro.
 - **Não feito:** indicadores antigos (`dock_shift`, `kpi_docas`, `pareto_excessos`, relatório semanal) seguem com os 3 turnos de
-  `public.shift_settings`; página de pesquisa no painel (texto em `docs/lovable-turnos.md`, Lovable desconectado).
-- Falta o cliente informar a escala real (revezamento e data de referência). Proposta em PDF/Word entregue ao usuário (v3).
+  `public.shift_settings`; a página `/turnos` do painel foi feita direto no repositório `dockside-yard-radar` (ramo `claude/turnos-turmas`), não pelo Lovable.
+- Configuração gravada pelo usuário em 18/12/2026: turnos `DIA` (06:00, A/B) e `NOITE` (18:00, C/D), revezando a cada 1 dia, referência
+  18/12, válida a partir de 18/12. Decisão do usuário: **não classificar o passado** (antes de 18/12 fica "Sem turno").
+  Falta o cliente confirmar a escala real. Proposta em PDF/Word entregue ao usuário (v3).
 
 ## Indicadores de eficiência (dez/2026)
 
