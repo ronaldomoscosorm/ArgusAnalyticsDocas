@@ -179,11 +179,14 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
 - A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
   compara os dois em 850 instantes; ao mudar um, mude o outro.
-- Indicadores por turno configurado e por turma: `docs/indicadores-turnos.sql` (desfazer: `-desfazer`), **ainda não aplicado no
-  Supabase em 18/12/2026**. Troca `v_stay_facts`, `dock_hourly`, `kpi_docas`, `heatmap_docas`, `pareto_excessos` e as versões `_site`
+- Indicadores por turno configurado e por turma: `docs/indicadores-turnos.sql` (desfazer: `-desfazer`), **aplicado pelo usuário no
+  Supabase em 18/12/2026** e conferido lendo como `anon`. Troca `v_stay_facts`, `dock_hourly`, `kpi_docas`, `heatmap_docas`, `pareto_excessos` e as versões `_site`
   (novo parâmetro `p_turma`; dimensão `turma` no Pareto). Sem configuração válida vale o turno antigo, mostrado como `A (8 h)`.
   Depois dele, **não rodar de novo** `indicadores-eficiencia.sql` nem `permanencias-suspeitas.sql` inteiros (recriam o formato antigo
   e falham). O script de desfazer guarda as definições que estavam no Supabase em 18/12/2026.
+- Painel: páginas `/turnos` e `/relatorios` (PDF colorido, XLSX e CSV) e filtro de turma em Indicadores, no repositório
+  `dockside-yard-radar` (ramo `claude/turnos-turmas`). O painel antigo mostra a tabela "Por turno" vazia depois deste SQL, porque
+  procurava os turnos fixos A, B e C; o painel novo corrige.
 - **Não feito:** a página `/turnos` do painel foi feita direto no repositório `dockside-yard-radar` (ramo `claude/turnos-turmas`), não pelo Lovable.
 - Configuração gravada pelo usuário em 18/12/2026: turnos `DIA` (06:00, A/B) e `NOITE` (18:00, C/D), revezando a cada 1 dia, referência
   18/12, válida a partir de 18/12. Decisão do usuário: **não classificar o passado** (antes de 18/12 fica "Sem turno").
