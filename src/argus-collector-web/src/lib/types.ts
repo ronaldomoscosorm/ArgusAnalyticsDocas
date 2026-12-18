@@ -411,3 +411,15 @@ export type ShiftAssignment = {
 export type ShiftConfigView = {
   available: boolean; reason: string | null; versions: ShiftConfigVersion[]; overrides: ShiftOverride[]; log: ShiftLogEntry[]; preview: ShiftAssignment[];
 };
+
+/** Sinal de gravação das docas (entrada virtual da câmera). */
+export type RecordingTriggerOptions = { cameraId: number; port: number; enabled: boolean };
+export type RecordingTriggerState = "Disabled" | "Idle" | "Active" | "Failed";
+export type DockRecordingView = {
+  dockCode: string; situation: string; occupied: boolean; options: RecordingTriggerOptions | null; cameraName: string | null;
+  state: RecordingTriggerState; activeSinceUtc: string | null; lastSentUtc: string | null; lastError: string | null; nextAttemptUtc: string | null;
+  testUntilUtc: string | null;
+};
+export type RecordingOverview = {
+  docks: DockRecordingView[]; cameras: { cameraId: number; name: string; host: string }[]; holdSeconds: number; refreshIntervalSeconds: number; testSeconds: number;
+};

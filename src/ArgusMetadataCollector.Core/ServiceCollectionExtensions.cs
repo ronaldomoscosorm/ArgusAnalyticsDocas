@@ -30,7 +30,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registra banco SQLite, parser, importação, câmeras e sessões de coleta.
-    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
+    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c>, <c>RecordingTriggerWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
     /// <c>baseDirectory</c> resolve <see cref="StorageSettings.DatabasePath"/> relativo.
     /// </summary>
     public static IServiceCollection AddCollectorCore(this IServiceCollection services, IConfiguration configuration, string baseDirectory)
@@ -44,6 +44,7 @@ public static class ServiceCollectionExtensions
         services.Configure<ReplicationSettings>(configuration.GetSection("Replication"));
         services.Configure<OverlaySettings>(configuration.GetSection("Overlay"));
         services.Configure<SignalSettings>(configuration.GetSection("Signals"));
+        services.Configure<RecordingTriggerSettings>(configuration.GetSection("Recording"));
         services.Configure<PlateSettings>(configuration.GetSection("Plates"));
         services.Configure<DetectionQualitySettings>(configuration.GetSection("DetectionQuality"));
         services.TryAddSingleton(TimeProvider.System);
@@ -94,6 +95,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IOverlayService, OverlayService>();
         services.AddSingleton<SignalRuntime>();
         services.AddScoped<ISignalService, SignalService>();
+        services.AddSingleton<Recording.RecordingTriggerRuntime>();
+        services.AddScoped<Recording.IRecordingTriggerService, Recording.RecordingTriggerService>();
         services.AddSingleton<PlateTriggerState>();
         services.AddScoped<IPlateService, PlateService>();
         services.AddScoped<Quality.IDetectionQualityService, Quality.DetectionQualityService>();

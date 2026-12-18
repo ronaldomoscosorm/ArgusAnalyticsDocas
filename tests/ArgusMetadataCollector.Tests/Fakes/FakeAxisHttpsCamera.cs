@@ -117,6 +117,18 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Métodos recusados por falta de permissão do usuário, com HTTP 200 (como o D4200-VE com o perfil Operador).</summary>
     public HashSet<string> SirenUnauthorized { get; } = new();
 
+    /// <summary>Entradas virtuais ligadas: entrada → prazo pedido em segundos (0 = sem prazo).</summary>
+    public Dictionary<int, int> VirtualInputs { get; } = new();
+
+    /// <summary>Chamadas aceitas às entradas virtuais: <c>activate:porta:prazo</c> ou <c>deactivate:porta</c>.</summary>
+    public List<string> VirtualInputCalls { get; } = new();
+
+    /// <summary>Status HTTP forçado nas entradas virtuais.</summary>
+    public int? VirtualInputFailure { get; set; }
+
+    /// <summary>Maior entrada virtual que a câmera tem; acima dela, responde com erro.</summary>
+    public int VirtualInputCount { get; set; } = 64;
+
     /// <summary>Status HTTP forçado na API de sirene e luz.</summary>
     public int? SirenFailure { get; set; }
 
@@ -251,6 +263,31 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
             using var body = await JsonDocument.ParseAsync(context.Request.Body);
             return new AxisJsonResult(self.Siren(body.RootElement));
         });
+
+        IResult VirtualInput(HttpContext context, bool activate)
+        {
+            if (self!.VirtualInputFailure is { } status)
+                return Results.StatusCode(status);
+            if (!Authorized(context))
+                return Results.StatusCode(401);
+            var port = int.Parse(context.Request.Query["port"]!);
+            const string Head = """<?xml version="1.0" encoding="utf-8"?><VirtualInputResponse xmlns="http://www.axis.com/vapix/http_cgi/virtualinput1" SchemaVersion="1.1">""";
+            if (port < 1 || port > self.VirtualInputCount)
+                return Results.Text($"{Head}<GeneralError><ErrorCode>20</ErrorCode><ErrorDescription>Invalid port number</ErrorDescription></GeneralError></VirtualInputResponse>", "text/xml");
+            if (activate)
+            {
+                var duration = int.TryParse(context.Request.Query["duration"], out var d) ? d : 0;
+                self.VirtualInputCalls.Add($"activate:{port}:{duration}");
+                var changed = !self.VirtualInputs.ContainsKey(port);
+                self.VirtualInputs[port] = duration;
+                return Results.Text($"{Head}<Success><ActivateSuccess><StateChanged>{(changed ? "true" : "false")}</StateChanged></ActivateSuccess></Success></VirtualInputResponse>", "text/xml");
+            }
+            self.VirtualInputCalls.Add($"deactivate:{port}");
+            var removed = self.VirtualInputs.Remove(port);
+            return Results.Text($"{Head}<Success><DeactivateSuccess><StateChanged>{(removed ? "true" : "false")}</StateChanged></DeactivateSuccess></Success></VirtualInputResponse>", "text/xml");
+        }
+        app.MapGet("/axis-cgi/virtualinput/activate.cgi", (HttpContext context) => VirtualInput(context, true));
+        app.MapGet("/axis-cgi/virtualinput/deactivate.cgi", (HttpContext context) => VirtualInput(context, false));
 
         bool Authorized(HttpContext context)
         {
