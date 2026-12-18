@@ -241,6 +241,20 @@ public class ShiftTests
             from public.resumo_turnos('2026-12-17', '2026-12-18')
             """));
 
+        // Legenda do painel: a configuração em vigor hoje (a de 2027 só vale depois), com o fim de cada turno e a turma de hoje.
+        var todayLocal = TimeZoneInfo.ConvertTimeFromUtc(DateTime.UtcNow, BrazilTime.SaoPaulo);
+        var inForce = ShiftCalculator.VersionFor(versions, DateOnly.FromDateTime(todayLocal))?.Config.Shifts ?? Array.Empty<ShiftDefinition>();
+        var legend = inForce.Select((s, i) =>
+            $"{s.Code} {s.Name} {s.Start}-{inForce[(i + 1) % inForce.Count].Start} {string.Join("+", s.Teams)} {s.Mode.ToString().ToLowerInvariant()} " +
+            $"{s.ReferenceDate:yyyy-MM-dd} {s.DaysPerTeam} hoje " +
+            string.Join("+", ShiftCalculator.Resolve(versions, overrides, todayLocal.Date + TimeOnly.Parse(s.Start).ToTimeSpan())!.Teams)).ToList();
+        Assert.NotEmpty(legend);
+        Assert.Equal(legend, await Rows("""
+            select turno || ' ' || turno_nome || ' ' || inicio || '-' || fim || ' ' || array_to_string(turmas, '+') || ' ' || modo || ' '
+                   || coalesce(to_char(referencia, 'YYYY-MM-DD'), '') || ' ' || dias_por_turma || ' hoje ' || array_to_string(turmas_hoje, '+')
+            from public.turnos_configurados()
+            """));
+
         await Sql(await File.ReadAllTextAsync(DocsFile("turnos-turmas-desfazer.sql")));
         Assert.Equal(new[] { "false" }, await Rows("select (to_regprocedure('public.turno_turma(uuid, timestamptz)') is not null)::text"));
         Assert.Equal(2, (await store.LoadVersionsAsync(default)).Count); // desfazer não apaga a configuração

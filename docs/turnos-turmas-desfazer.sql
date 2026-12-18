@@ -4,6 +4,7 @@
 
 begin;
 
+drop function if exists public.turnos_configurados(uuid);
 drop function if exists public.resumo_turnos(date, date, uuid, text, boolean);
 drop function if exists public.pesquisa_permanencias(date, date, uuid, text, text, text, time, time, boolean);
 drop view if exists public.v_stays_turno;

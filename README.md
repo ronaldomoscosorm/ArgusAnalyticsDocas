@@ -227,7 +227,7 @@ Tabelas (`argus.shift_configs`, `argus.shift_overrides`, `argus.shift_config_log
 
 API: `GET /api/shifts`, `PUT`/`DELETE /api/shifts/versions/{yyyy-MM-dd}`, `PUT`/`DELETE /api/shifts/overrides/{yyyy-MM-dd}/{turno}`. Supabase fora do ar: 502.
 
-**Limitação:** os indicadores de eficiência (`kpi_docas`, `pareto_excessos`, relatório semanal) ainda usam os três turnos de `public.shift_settings`; passar para os turnos configurados é a etapa seguinte.
+**Indicadores por turno e turma:** `docs/indicadores-turnos.sql` faz `kpi_docas`, `heatmap_docas`, `pareto_excessos` (e as versões `_site`) e o relatório semanal usarem os turnos configurados, e acrescenta o parâmetro opcional `p_turma` e a dimensão `turma` do Pareto. Onde não há configuração válida continua o turno antigo, mostrado como `A (8 h)`, `B (8 h)` e `C (8 h)`. Depois dele, não rode de novo `indicadores-eficiencia.sql` nem `permanencias-suspeitas.sql` inteiros; para voltar, use `docs/indicadores-turnos-desfazer.sql`. `public.turnos_configurados(site)` devolve a configuração em vigor, para a legenda do painel.
 
 ## Eventos declarados e filtros de tópico
 

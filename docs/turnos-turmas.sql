@@ -10,6 +10,7 @@
 --   public.v_stays_turno                    v_dock_stays com turno e turma
 --   public.pesquisa_permanencias(...)       pesquisa por data, hora, turno, turma e doca
 --   public.resumo_turnos(...)               totais por turno e turma
+--   public.turnos_configurados(site)        configuração em vigor hoje, para a legenda do painel
 --
 -- Convenções: horários de Brasília; a permanência pertence ao turno e à turma do momento da ENTRADA; o turno que atravessa a
 -- meia-noite vale pela data em que começou; p_ate é inclusivo; período máximo de 93 dias.
@@ -185,13 +186,44 @@ as $$
   order by min(g.ord) = 0 desc, g.turno, g.ord, g.turma
 $$;
 
+-- Configuração em vigor hoje, para a legenda do painel: uma linha por turno, com o horário, as turmas, a regra da escala e a turma de hoje.
+create or replace function public.turnos_configurados(p_site uuid default null)
+returns table (collector_id uuid, valido_desde date, turno text, turno_nome text, inicio text, fim text, turmas text[], modo text,
+               referencia date, dias_por_turma integer, turmas_hoje text[])
+language plpgsql stable
+set search_path = 'public'
+as $$
+declare v_hoje date := (now() at time zone 'America/Sao_Paulo')::date;
+begin
+  if p_site is not null then perform set_config('argus.site_id', p_site::text, true); end if;
+  return query
+    with atual as (
+      select distinct on (c.collector_id) c.collector_id, c.valid_from, c.config
+      from argus.shift_configs c
+      where c.valid_from <= v_hoje
+      order by c.collector_id, c.valid_from desc
+    ), t as (
+      select a.collector_id, a.valid_from, s.j, (s.j->>'start')::time as st
+      from atual a, lateral jsonb_array_elements(a.config->'shifts') as s(j)
+    )
+    select t.collector_id, t.valid_from, t.j->>'code', t.j->>'name', to_char(t.st, 'HH24:MI'),
+           to_char(coalesce(lead(t.st) over w, first_value(t.st) over w), 'HH24:MI'),
+           array(select jsonb_array_elements_text(t.j->'teams')), t.j->>'mode',
+           nullif(t.j->>'referenceDate', '')::date, greatest(coalesce((t.j->>'daysPerTeam')::int, 1), 1),
+           (select x.teams from public.turno_turma(t.collector_id, (v_hoje + t.st) at time zone 'America/Sao_Paulo') x)
+    from t
+    window w as (partition by t.collector_id order by t.st rows between unbounded preceding and unbounded following)
+    order by t.collector_id, t.st;
+  if p_site is not null then perform set_config('argus.site_id', '', true); end if;
+end $$;
+
 do $$
 begin
   if exists (select 1 from pg_roles where rolname = 'anon') and exists (select 1 from pg_roles where rolname = 'authenticated') then
     grant select on public.v_stays_turno to anon, authenticated;
     grant execute on function public.turno_turma(uuid, timestamptz),
       public.pesquisa_permanencias(date, date, uuid, text, text, text, time, time, boolean),
-      public.resumo_turnos(date, date, uuid, text, boolean) to anon, authenticated;
+      public.resumo_turnos(date, date, uuid, text, boolean), public.turnos_configurados(uuid) to anon, authenticated;
   end if;
 end $$;
 
