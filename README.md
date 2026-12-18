@@ -49,6 +49,7 @@ ArgusAnalytics/
 | Sinalizadores das docas (ex.: Axis D4200-VE): a cor do aparelho acompanha a faixa da permanência | Feito; testado com aparelho simulado, **aparelho real não validado** |
 | Placas do AXIS License Plate Verifier pelo stream ONVIF: leituras avulsas ou ligadas às docas, placa na permanência, início da coleta pela placa, réplica | Feito; testado com eventos simulados, **nomes dos campos do LPV não conferidos numa câmera real** |
 | Qualidade da detecção: checagens automáticas por doca (quedas, veículos vizinhos contados, possíveis cortes, falta de dados), tela e API | Feito; testado com eventos simulados, **não conferido com dados reais** |
+| Turnos e turmas: tela no coletor, configuração guardada no Supabase, pesquisa por data, hora, turno e turma (`docs/turnos-turmas.sql`) | Feito; testado em Postgres local. **SQL ainda não aplicado no Supabase; tela não vista com dados reais; indicadores antigos seguem com 3 turnos** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -193,6 +194,41 @@ A tela **Qualidade** aponta problemas na detecção de cada doca, com regras fix
 - A contagem da doca é a maior entre os cenários vinculados a ela. Trechos sem dados por mais de 120 s não entram nas somas.
 - `GET /api/quality?from=&to=&dockCode=` devolve as mesmas medidas e os achados.
 
+## Turnos e turmas
+
+A tela **Turnos e turmas** define os turnos, as turmas de cada um e a escala. A configuração **não fica no coletor**: é lida e gravada no Supabase, pela mesma conexão da réplica (menu **Supabase**), e vale para as pesquisas do painel. Sem conexão com o Supabase a tela avisa e a coleta segue normalmente.
+
+- **Turno**: código, nome e início (`HH:mm`, Brasília). Cada turno vai até o início do próximo. Proposta inicial: dia 06:00 e noite 18:00.
+- **Turmas** do turno, na ordem do revezamento, e como a turma de cada dia é definida:
+
+| Opção | Como funciona |
+|---|---|
+| Revezam | Ciclo fixo: cada turma fica `Dias seguidos` dias. Na **data de referência** trabalhou a primeira turma da lista |
+| Trabalham juntas | Todas as turmas do turno, todos os dias; a permanência conta para cada uma |
+| Informada dia a dia | Sem padrão: a turma é informada na escala; dia sem informação fica sem turma |
+
+- **Vale a partir de**: cada gravação é uma versão com data de início. O que aconteceu antes continua classificado pela versão anterior.
+- **Escala dos próximos 14 dias**: mostra a turma de cada turno e permite **ajustar** um dia (troca ou folga). O ajuste vale sobre o revezamento.
+- **Histórico**: as últimas 30 alterações, com data e hora.
+
+Regras da classificação (iguais no coletor, `ShiftCalculator`, e no Supabase, `public.turno_turma`):
+
+- A permanência pertence ao turno e à turma do momento da **entrada** do caminhão.
+- O turno que atravessa a meia-noite vale pela data em que começou: uma entrada às 02:30 do dia 18 é do turno da noite do dia 17.
+
+No Supabase, rode `docs/turnos-turmas.sql` (desfazer: `docs/turnos-turmas-desfazer.sql`). Ele cria:
+
+- `public.turno_turma(coletor, instante)`: data do turno, turno e turmas.
+- `public.v_stays_turno`: `v_dock_stays` com turno e turma.
+- `public.pesquisa_permanencias(p_de, p_ate, p_site, p_doca, p_turno, p_turma, p_hora_de, p_hora_ate, p_so_caminhoes)`: datas do turno, `p_ate` inclusivo, até 93 dias; a faixa de hora pode atravessar a meia-noite.
+- `public.resumo_turnos(p_de, p_ate, p_site, p_doca, p_so_caminhoes)`: totais por turno e turma (mediana e média só das concluídas).
+
+Tabelas (`argus.shift_configs`, `argus.shift_overrides`, `argus.shift_config_log`): o coletor as cria quando o usuário do banco pode criar; com acesso restrito, o script as cria e é preciso rodar `docs/acesso-coletor-restrito.sql` de novo. A configuração é por coletor (`collector_id`).
+
+API: `GET /api/shifts`, `PUT`/`DELETE /api/shifts/versions/{yyyy-MM-dd}`, `PUT`/`DELETE /api/shifts/overrides/{yyyy-MM-dd}/{turno}`. Supabase fora do ar: 502.
+
+**Limitação:** os indicadores de eficiência (`kpi_docas`, `pareto_excessos`, relatório semanal) ainda usam os três turnos de `public.shift_settings`; passar para os turnos configurados é a etapa seguinte.
+
 ## Eventos declarados e filtros de tópico
 
 **Câmeras → Eventos → Consultar câmera** chama `GetEventInstances` em `/vapix/services` (HTTPS com a validação TLS da câmera e credencial Digest ou Basic). A resposta original é gravada sempre que muda; consultas sem mudança só atualizam a data de confirmação. A tela lista cada tópico com o nome amigável, a expressão de filtro, se tem estado e os itens Source/Key/Data declarados.
@@ -262,7 +298,7 @@ O SQLite local continua sendo o banco principal; a réplica copia os dados para 
 - **Acesso restrito (1.0.12):** para separar clientes no mesmo projeto, cada coletor pode usar um usuário próprio do banco, criado com `docs/acesso-coletor-restrito.sql`. Com ele, o coletor não cria tabelas e só grava e lê os próprios dados. O usuário fica ligado ao primeiro coletor que o usar.
 - O esquema `argus` não é exposto pela API REST do Supabase e tem RLS ligado sem políticas: só o usuário do banco lê e grava.
 - Tabelas: `collectors`, `cameras`, `dock_mappings`, `capture_sessions`, `metadata_events` (itens em `items` jsonb), `dock_stays`, `dock_notifications`, `plate_reads` e `plate_dock_links` (1.0.22). Todas as chaves incluem `collector_id`, que identifica a instalação.
-- Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar).
+- Eventos são enviados em ordem e uma única vez. Câmeras, vínculos e sessões são espelhados a cada ciclo. Permanências e alertas das últimas 12 h são recalculados e atualizados (as abertas avançam até fechar). Se o recálculo mudar a entrada de uma permanência que atravessa o início dessa janela (troca de versão ou de configuração), a linha com a entrada antiga é removida.
 - Não são enviados: mensagens brutas (XML), credenciais, certificados e configurações de e-mail. A retenção local não apaga dados no Supabase.
 - Volume: cerca de 1 KB por evento; com a D01 (~100 mil eventos por dia), ~100 MB por dia.
 

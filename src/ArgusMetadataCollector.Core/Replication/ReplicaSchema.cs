@@ -169,6 +169,31 @@ public static class ReplicaSchema
         create index if not exists ix_plate_reads_dock_time on argus.plate_reads (collector_id, upper(dock_code), time_utc) where dock_code is not null;
         create index if not exists ix_plate_reads_plate on argus.plate_reads (plate_normalized);
 
+        -- Turnos e turmas (coletor 1.0.25+). A configuração é um JSON por data de início de validade; ver ShiftCalculator.
+        create table if not exists argus.shift_configs (
+            collector_id uuid not null,
+            valid_from date not null,
+            config jsonb not null,
+            updated_at_utc timestamptz not null default now(),
+            primary key (collector_id, valid_from));
+
+        create table if not exists argus.shift_overrides (
+            collector_id uuid not null,
+            shift_date date not null,
+            shift_code text not null,
+            teams text[] not null,
+            note text,
+            updated_at_utc timestamptz not null default now(),
+            primary key (collector_id, shift_date, shift_code));
+
+        create table if not exists argus.shift_config_log (
+            collector_id uuid not null,
+            id bigint generated always as identity,
+            changed_at_utc timestamptz not null default now(),
+            action text not null,
+            detail jsonb not null,
+            primary key (collector_id, id));
+
         alter table argus.schema_info enable row level security;
         alter table argus.collectors enable row level security;
         alter table argus.cameras enable row level security;
@@ -180,6 +205,9 @@ public static class ReplicaSchema
         alter table argus.dock_notifications enable row level security;
         alter table argus.plate_dock_links enable row level security;
         alter table argus.plate_reads enable row level security;
+        alter table argus.shift_configs enable row level security;
+        alter table argus.shift_overrides enable row level security;
+        alter table argus.shift_config_log enable row level security;
 
         insert into argus.schema_info (id, version) values (1, 2)
         on conflict (id) do update set version = greatest(argus.schema_info.version, excluded.version), updated_at_utc = now();

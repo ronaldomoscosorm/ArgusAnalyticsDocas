@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -63,6 +63,14 @@ export const collectorApi = {
   stopSignalDemo: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}/demo`),
   testSignal: (dockCode: string) => apiSend<string>("POST", `/api/signals/docks/${encodeURIComponent(dockCode)}/test`),
   quality: (filters: QualityFilters) => data(apiGet<DetectionQualityReport>("/api/quality", filters)),
+  shifts: (days = 14) => data(apiGet<ShiftConfigView>("/api/shifts", { days })),
+  saveShiftVersion: ({ validFrom, shifts }: { validFrom: string; shifts: ShiftDefinition[] }) =>
+    data(apiSend<ShiftConfigVersion>("PUT", `/api/shifts/versions/${validFrom}`, { shifts })),
+  deleteShiftVersion: (validFrom: string) => data(apiSend<{ validFrom: string }>("DELETE", `/api/shifts/versions/${validFrom}`)),
+  saveShiftOverride: ({ shiftDate, shiftCode, teams, note }: { shiftDate: string; shiftCode: string; teams: string[]; note?: string }) =>
+    data(apiSend<ShiftOverride>("PUT", `/api/shifts/overrides/${shiftDate}/${encodeURIComponent(shiftCode)}`, { teams, note })),
+  deleteShiftOverride: ({ shiftDate, shiftCode }: { shiftDate: string; shiftCode: string }) =>
+    data(apiSend<{ shiftDate: string }>("DELETE", `/api/shifts/overrides/${shiftDate}/${encodeURIComponent(shiftCode)}`)),
   plateReads: (filters: PlateReadFilters) => data(apiGet<PlateReadPage>("/api/plates/reads", filters)),
   plateLinks: () => data(apiGet<PlateDockLink[]>("/api/plates/links")),
   plateAreas: (cameraId: number) => data(apiGet<string[]>(`/api/cameras/${cameraId}/plate-areas`)),

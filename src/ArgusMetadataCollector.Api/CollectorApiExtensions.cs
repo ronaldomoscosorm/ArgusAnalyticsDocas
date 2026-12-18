@@ -35,7 +35,8 @@ public static class CollectorApiExtensions
         ("overlays", "Overlay nas câmeras"),
         ("signals", "Sinalizadores das docas"),
         ("plates", "Placas (License Plate Verifier)"),
-        ("quality", "Qualidade da detecção")
+        ("quality", "Qualidade da detecção"),
+        ("shifts", "Turnos e turmas")
     };
 
     /// <summary>Controllers, Swagger, autenticação condicional e CORS. Requer <c>AddCollectorCore</c>.</summary>

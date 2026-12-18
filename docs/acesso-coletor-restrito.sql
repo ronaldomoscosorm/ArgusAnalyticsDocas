@@ -82,12 +82,18 @@ do $$ begin
   if to_regclass('argus.plate_reads') is not null then grant select, insert, update on argus.plate_reads to argus_collector; end if;
   if to_regclass('argus.plate_dock_links') is not null then grant select, insert, update, delete on argus.plate_dock_links to argus_collector; end if;
 end $$;
+-- Turnos e turmas (coletor 1.0.25+): só se as tabelas já existem (turnos-turmas.sql as cria).
+do $$ begin
+  if to_regclass('argus.shift_configs') is not null then grant select, insert, update, delete on argus.shift_configs to argus_collector; end if;
+  if to_regclass('argus.shift_overrides') is not null then grant select, insert, update, delete on argus.shift_overrides to argus_collector; end if;
+  if to_regclass('argus.shift_config_log') is not null then grant select, insert on argus.shift_config_log to argus_collector; end if;
+end $$;
 
 do $$
 declare t text; c text;
 begin
   foreach t in array array['collectors','cameras','dock_mappings','docks','capture_sessions','metadata_events','dock_stays','dock_notifications',
-                           'plate_reads','plate_dock_links'] loop
+                           'plate_reads','plate_dock_links','shift_configs','shift_overrides','shift_config_log'] loop
     continue when to_regclass('argus.' || t) is null;
     c := case t when 'collectors' then 'id' else 'collector_id' end;
     execute format('drop policy if exists collector_own on argus.%I', t);

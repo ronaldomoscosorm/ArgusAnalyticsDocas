@@ -23,11 +23,15 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.23** (17/12/2026, ramo `claude/qualidade-deteccao`). A 1.0.22 está na `main` (tag `v1.0.22`).
+- **Versão atual do coletor: 1.0.25** (18/12/2026, ramo `claude/turnos-turmas`). A 1.0.23 está na `main` (tag `v1.0.23`).
+  A 1.0.24 (ramo `claude/replica-permanencia-orfa`, sem PR) já está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
-    1.0.23: tela **Qualidade** (checagens da detecção por regras fixas, `DetectionQualityAnalyzer`).
+    1.0.23: tela **Qualidade** (checagens da detecção por regras fixas, `DetectionQualityAnalyzer`) e filtro de registros isolados.
+    1.0.24: a réplica apaga a linha de `dock_stays` com o início antigo quando a entrada de uma permanência muda (evita duplicado
+    depois de troca de versão ou de configuração).
+    1.0.25: tela **Turnos e turmas**, com a configuração guardada no Supabase.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -160,6 +164,24 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   opcional e desligado por padrão, enviando só números agregados (nada de eventos brutos nem placas).
 - As regras vieram da investigação de 17/12 na D01: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
   detecção instável e veículos cruzando a vaga. A IA não entra no caminho em tempo real (cor do sinalizador e permanência).
+
+## Turnos e turmas (coletor 1.0.25)
+
+- Pedido do cliente (18/12/2026), proposta aprovada pelo usuário na versão 3: **2 turnos de 12 horas** (dia 06:00, noite 18:00),
+  turmas **A e B** num turno e **C e D** no outro, tudo configurável. Decisões do usuário: a **tela fica no Collector** e a
+  **configuração fica só no Supabase** (nada em SQLite); o painel apenas consulta.
+- Coletor: `Core/Shifts` (`ShiftCalculator`, `ShiftStore`, `ShiftConfigService`), `ShiftsController` (`/api/shifts`), tela `/turnos`.
+  Usa a connection string da réplica. Tabelas `argus.shift_configs` (JSON por data de início de validade), `argus.shift_overrides`
+  (ajuste de um dia) e `argus.shift_config_log`, criadas por `ReplicaSchema` (sem subir `Version`, como as de placas).
+- Supabase: `docs/turnos-turmas.sql`, **NÃO aplicado** (pedir ao usuário antes). Cria `turno_turma`, `v_stays_turno`,
+  `pesquisa_permanencias` e `resumo_turnos`. Testado em Postgres local com `v_dock_stays` simulada; as políticas `lovable_read`
+  (que dependem de `org.visible_collectors()`) **não foram exercitadas**.
+- Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
+- A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
+  compara os dois em 850 instantes; ao mudar um, mude o outro.
+- **Não feito:** indicadores antigos (`dock_shift`, `kpi_docas`, `pareto_excessos`, relatório semanal) seguem com os 3 turnos de
+  `public.shift_settings`; página de pesquisa no painel (texto em `docs/lovable-turnos.md`, Lovable desconectado).
+- Falta o cliente informar a escala real (revezamento e data de referência). Proposta em PDF/Word entregue ao usuário (v3).
 
 ## Indicadores de eficiência (dez/2026)
 

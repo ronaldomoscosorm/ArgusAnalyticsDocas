@@ -396,3 +396,18 @@ export type SignalOverview = { docks: DockSignalView[]; devices: SignalDevice[];
 
 /** Só câmeras de coleta; sinalizadores ficam de fora das listas de câmeras. */
 export const onlyCameras = (list: Camera[]) => list.filter((c) => c.kind !== "Signal");
+
+/** Turnos e turmas (configuração guardada no Supabase). */
+export type ShiftMode = "Alternate" | "Together" | "Manual";
+export type ShiftDefinition = {
+  code: string; name: string; start: string; teams: string[]; mode: ShiftMode; referenceDate: string | null; daysPerTeam: number;
+};
+export type ShiftConfigVersion = { validFrom: string; config: { shifts: ShiftDefinition[] }; updatedAtUtc: string };
+export type ShiftOverride = { shiftDate: string; shiftCode: string; teams: string[]; note: string | null; updatedAtUtc: string };
+export type ShiftLogEntry = { changedAtUtc: string; action: string; detail: string };
+export type ShiftAssignment = {
+  shiftDate: string; shiftCode: string; shiftName: string; start: string; end: string; teams: string[]; overridden: boolean;
+};
+export type ShiftConfigView = {
+  available: boolean; reason: string | null; versions: ShiftConfigVersion[]; overrides: ShiftOverride[]; log: ShiftLogEntry[]; preview: ShiftAssignment[];
+};

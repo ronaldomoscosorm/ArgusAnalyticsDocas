@@ -132,7 +132,7 @@ public class ReplicationTests
         Assert.Equal(1, await Count("select count(*) from argus.dock_stays where dock_code = 'D01' and level = 'Amarelo'"));
         Assert.Equal(1520, await Count("select count(*) from argus.metadata_events where items @> '[{\"name\":\"total\"}]'"));
         Assert.Equal(1, await Count("select count(*) from argus.docks where dock_code = 'D01' and not enabled"));
-        Assert.Equal(11, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
+        Assert.Equal(14, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
     }
 
     /// <summary>Mesma variável ARGUS_TEST_PG: permanências mais longas que a janela recalculada continuam em uma linha só até o fechamento.</summary>
@@ -170,6 +170,59 @@ public class ReplicationTests
         while (await reader.ReadAsync())
             rows.Add($"{reader.GetString(0)} {reader.GetInt32(1)} {reader.GetString(2)} {reader.GetInt32(3)}");
         Assert.Equal(LongStayYard.Expected, rows);
+    }
+
+    /// <summary>
+    /// Mesma variável ARGUS_TEST_PG: quando o início de uma permanência que atravessa o começo da janela muda (D01 em 17/12/2026, de
+    /// 05:48:27 para 05:48:45 ao ligar o filtro de registros isolados), a linha com o início antigo sai em vez de ficar duplicada.
+    /// </summary>
+    [Fact]
+    public async Task Stay_whose_entry_moved_replaces_the_row_with_the_old_entry_in_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using (var conn = new NpgsqlConnection(cs))
+        {
+            await conn.OpenAsync();
+            await new NpgsqlCommand("drop schema if exists argus cascade", conn).ExecuteNonQueryAsync();
+        }
+
+        var day = new DateTime(2026, 12, 17, 0, 0, 0, DateTimeKind.Utc);
+        DateTime At(string clock) => day + TimeSpan.Parse(clock);
+        DockStay Stay(string dock, string start, string end) =>
+            new(1, dock, At(start), At(end), (At(end) - At(start)).TotalSeconds, "Roxo", DockStayEnd.Closed, false, 0, 0);
+        var parameters = new DockStayParameters(60, 60, 120, "total", RMTecnologia.ArgusMetadataCollector.Core.Configuration.DockStaySettings.DefaultLevels);
+        var none = Array.Empty<DockReplaceFrom>();
+
+        await using var source = PostgresTarget.CreateDataSource(cs, null, 30);
+        var writer = new ReplicaWriter(source, Guid.NewGuid());
+        await writer.EnsureSchemaAsync(default);
+        await writer.UpsertCollectorAsync("teste", "0", At("09:00"), default);
+        await writer.SyncCamerasAsync(new[] { new Camera { Id = 1, Name = "Doca", Host = "10.0.0.1" } }, default);
+
+        // Estado gravado pela versão anterior: D01 e D02 com uma permanência encerrada antes e outra que atravessa 06:25.
+        await writer.ReplaceStaysAsync(new ReplicaStayBatch(At("00:00"), none, new[]
+        {
+            Stay("D01", "04:43:40", "05:42:17"), Stay("D01", "05:48:27", "07:13:33"), Stay("D01", "07:17:35", "08:58:48"),
+            Stay("D02", "03:00:00", "05:00:00"), Stay("D02", "05:50:00", "07:00:00"),
+        }, parameters), At("09:00"), default);
+
+        // Ciclo novo, janela a partir de 06:25. D01 é recalculada desde a entrada, que agora é 05:48:45; D02 não tem a entrada
+        // localizada (eventos já excluídos) e fica só com a regra da janela.
+        await writer.ReplaceStaysAsync(new ReplicaStayBatch(At("06:27"), new[] { new DockReplaceFrom(1, "D01", At("05:48:45")) }, new[]
+        {
+            Stay("D01", "05:48:45", "07:13:10"), Stay("D01", "07:17:35", "08:58:48"),
+        }, parameters), At("09:05"), default);
+
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        var rows = new List<string>();
+        await using var reader = await new NpgsqlCommand(
+            "select dock_code, to_char(start_utc at time zone 'UTC', 'HH24:MI:SS') from argus.dock_stays order by dock_code, start_utc", check).ExecuteReaderAsync();
+        while (await reader.ReadAsync())
+            rows.Add($"{reader.GetString(0)} {reader.GetString(1)}");
+        Assert.Equal(new[] { "D01 04:43:40", "D01 05:48:45", "D01 07:17:35", "D02 03:00:00", "D02 05:50:00" }, rows);
     }
 
     /// <summary>Com acesso restrito (docs/acesso-coletor-restrito.sql): defina ARGUS_TEST_PG_RESTRICTED. O banco deve ter dados de outro coletor.</summary>

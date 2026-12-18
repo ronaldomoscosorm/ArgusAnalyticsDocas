@@ -97,6 +97,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<PlateTriggerState>();
         services.AddScoped<IPlateService, PlateService>();
         services.AddScoped<Quality.IDetectionQualityService, Quality.DetectionQualityService>();
+        services.AddScoped<Shifts.IShiftConfigService, Shifts.ShiftConfigService>();
 
         return services;
     }

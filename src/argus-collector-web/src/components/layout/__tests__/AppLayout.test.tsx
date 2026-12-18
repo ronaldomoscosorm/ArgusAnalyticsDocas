@@ -9,7 +9,7 @@ describe("Menu lateral", () => {
   it("mostra todas as telas agrupadas e marca a atual", () => {
     renderAt("/placas");
     const nav = screen.getByRole("navigation", { name: "Menu principal" });
-    expect(within(nav).getAllByRole("link")).toHaveLength(15);
+    expect(within(nav).getAllByRole("link")).toHaveLength(16);
     expect(within(nav).getByRole("link", { name: "Placas" })).toHaveAttribute("aria-current", "page");
     expect(within(nav).getByRole("link", { name: "Acompanhamento" })).not.toHaveAttribute("aria-current");
     expect(within(nav).getByText("Docas", { selector: "p" })).toBeInTheDocument();
