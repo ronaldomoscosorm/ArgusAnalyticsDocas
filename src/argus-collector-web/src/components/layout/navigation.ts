@@ -1,6 +1,6 @@
 import type { LucideIcon } from "lucide-react";
 import {
-  Activity, BarChart3, Bell, Camera, Car, ClipboardCheck, Clock, Database, FileUp, Layers, Lightbulb, ListTree, PlayCircle, Stethoscope, Users, Warehouse,
+  Activity, BarChart3, Bell, Camera, Car, ClipboardCheck, Clock, Database, FileUp, Layers, Lightbulb, ListTree, PlayCircle, Stethoscope, Users, Video, Warehouse,
 } from "lucide-react";
 
 export type NavItem = { to: string; label: string; icon: LucideIcon; end?: boolean };
@@ -27,6 +27,7 @@ export const navigation: NavGroup[] = [
       { to: "/qualidade", label: "Qualidade", icon: ClipboardCheck },
       { to: "/turnos", label: "Turnos e turmas", icon: Users },
       { to: "/sinalizadores", label: "Sinalizadores", icon: Lightbulb },
+      { to: "/gravacao", label: "Gravação", icon: Video },
       { to: "/notificacoes", label: "Notificações", icon: Bell },
     ],
   },

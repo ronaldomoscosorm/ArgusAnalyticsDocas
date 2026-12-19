@@ -23,8 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.25** (18/12/2026, ramo `claude/turnos-turmas`). A 1.0.23 está na `main` (tag `v1.0.23`).
-  A 1.0.24 (ramo `claude/replica-permanencia-orfa`, sem PR) já está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.26** (18/12/2026, ramo `claude/gravacao-entrada-virtual`). A 1.0.25 está na `main` (tag `v1.0.25`) e instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -32,6 +31,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.24: a réplica apaga a linha de `dock_stays` com o início antigo quando a entrada de uma permanência muda (evita duplicado
     depois de troca de versão ou de configuração).
     1.0.25: tela **Turnos e turmas**, com a configuração guardada no Supabase.
+    1.0.26: tela **Gravação**: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -96,6 +96,17 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Sem coleta por mais de 30 s: `SEM DADOS`. Configuração em `Overlay:*` no `appsettings.json`.
 - A contagem de pessoas já apareceu no vídeo de uma câmera real (12/12/2026). Alarme e tempo das docas e texto livre:
   **testados só com câmera simulada**.
+
+## Gravação das docas (coletor 1.0.26)
+
+- Pedido do usuário (18/12/2026): a câmera nem sempre grava; gravar enquanto houver caminhão e, fora disso, seguir a gravação por
+  movimento. A gravação é feita no **AXIS Camera Station**. Opção escolhida: o coletor comanda uma **entrada virtual** da câmera
+  (VAPIX `virtualinput/activate.cgi` com `duration`), e uma regra do Camera Station grava enquanto ela está ligada.
+- `Core/Recording` (`RecordingTriggerService`, `RecordingTriggerWorker`, `AxisVirtualInputClient`), tabela local `DockRecordingTriggers`,
+  `RecordingController` (`/api/recording`), tela `/gravacao`. Estado em memória: ao reiniciar, a entrada desliga sozinha pelo prazo.
+- **Não testado numa câmera real nem com o Camera Station**; só com a câmera simulada dos testes.
+- Motivação: casos como 18/12 01:35 (troca rápida unida pelo coletor) não puderam ser conferidos por falta de gravação. A regra de
+  "troca rápida" ficou em aberto: na medição de 17-18/12, trechos de 90 s só com relances cortariam 7 de 54 permanências.
 
 ## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
 

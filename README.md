@@ -50,6 +50,7 @@ ArgusAnalytics/
 | Placas do AXIS License Plate Verifier pelo stream ONVIF: leituras avulsas ou ligadas às docas, placa na permanência, início da coleta pela placa, réplica | Feito; testado com eventos simulados, **nomes dos campos do LPV não conferidos numa câmera real** |
 | Qualidade da detecção: checagens automáticas por doca (quedas, veículos vizinhos contados, possíveis cortes, falta de dados), tela e API | Feito; testado com eventos simulados, **não conferido com dados reais** |
 | Turnos e turmas: tela no coletor, configuração guardada no Supabase, pesquisa por data, hora, turno e turma (`docs/turnos-turmas.sql`) | Feito; testado em Postgres local. **SQL ainda não aplicado no Supabase; tela não vista com dados reais; indicadores antigos seguem com 3 turnos** |
+| Sinal de gravação: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar (tela Gravação) | Feito; testado com câmera simulada, **não testado numa câmera real nem com o Camera Station** |
 | Frames de cena (`tt:Frame`) | Detectados e contados; extração de objetos pendente |
 
 ## Build e testes
@@ -162,6 +163,20 @@ A tela **Sinalizadores** acende no sinalizador de cada doca (ex.: Axis D4200-VE)
 - A cada `RefreshIntervalSeconds` o coletor apaga os outros perfis que gerencia e reacende o atual: recupera o aparelho reiniciado ou alterado manualmente.
 - Falha em um aparelho não afeta os outros nem a coleta: as tentativas se espaçam até 60 s; credencial, permissão ou API ausente esperam o máximo.
 - Um aparelho por doca. Perfis acesos por outros sistemas no mesmo aparelho não são alterados, exceto se tiverem o mesmo nome dos configurados aqui.
+
+## Gravação das docas (AXIS Camera Station)
+
+A tela **Gravação** (menu Docas) faz a câmera gravar a permanência inteira de cada caminhão. O coletor liga uma **entrada virtual** da câmera (`/axis-cgi/virtualinput/activate.cgi`, AXIS OS 5.50+) enquanto a doca tem permanência e a desliga quando ela termina. No AXIS Camera Station, uma regra de ação com o gatilho *Device event > Virtual input* e a ação *Record* grava enquanto a entrada estiver ligada.
+
+- Usa a permanência do coletor, com a tolerância de quedas: a gravação não para nas quedas de detecção, nem numa troca rápida que o coletor uniu.
+- A entrada liga quando a doca entra na primeira faixa (30 s de presença); use **pré-buffer de 30 s** na regra de gravação.
+- Enquanto a doca segue ocupada, o coletor religa a entrada a cada `Recording:RefreshIntervalSeconds` (20) com prazo de `Recording:HoldSeconds` (90). Se o coletor parar, a câmera desliga a entrada sozinha ao fim do prazo.
+- Sem dados da doca (coleta desconectada), o coletor não desliga nem religa: a entrada desliga ao fim do prazo.
+- O botão **Testar** liga a entrada por `Recording:TestSeconds` (10), para conferir a regra no Camera Station.
+- A câmera precisa de credencial com o perfil Operador. Cada doca usa uma entrada diferente (1 a 64).
+- A gravação por movimento do Camera Station continua como está; as duas regras convivem.
+
+API: `GET /api/recording`, `PUT`/`DELETE /api/recording/docks/{doca}`, `POST /api/recording/docks/{doca}/test` (502 quando a câmera não responde).
 
 ## Placas (AXIS License Plate Verifier)
 
