@@ -40,11 +40,13 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
-  - Teste: Windows DESKTOP-MB82VKE, docas (D01), com o sinalizador D4200-VE (172.16.0.221). Rodou a 1.0.19 até
+  - Teste: Windows DESKTOP-MB82VKE, docas (D05), com o sinalizador D4200-VE (172.16.0.221). Rodou a 1.0.19 até
     17/12/2026 05:39 e está na **1.0.22** desde 05:51 desse dia (conferido no log e no Supabase). Tolerância de 60 s.
   - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
     não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
-- **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
+- **Câmera de teste:** 172.16.0.222. Só a D05 é real. Os cenários 1 a 5 são da mesma D05.
+- **Código da doca de teste: D05.** Até 19/12/2026 estava cadastrada por engano como D01; o vínculo foi refeito e o histórico no
+  Supabase foi trocado para D05 (permanências, revisões e relatório semanal). Registros desta sessão anteriores a essa data citam D01.
 - **Supabase Docas:**
   - ref `hzewajffirtjmoanyfiy`, região us-west-2, plano Pro.
   - O coletor conecta pelo Session pooler (porta 5432) e exige o certificado CA.
@@ -84,7 +86,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - **Campos:**
   - `{entradas}`, `{saidas}`, `{total}`: contagem de pessoas. Só estes exigem regra de cruzamento de linha, escolhida por
     câmera (o nome só sugere o sentido).
-  - `{alarme:D01}`: situação da doca. `{tempo:D01}`: tempo desde a entrada, em minutos (`41 min`, `1 h 11 min`).
+  - `{alarme:D05}`: situação da doca. `{tempo:D05}`: tempo desde a entrada, em minutos (`41 min`, `1 h 11 min`).
     A doca precisa de cenário vinculado e pode aparecer em qualquer câmera.
 - **Nomes dos alarmes** (`Overlay:DockLevelTexts`): LIVRE, EM USO (Amarelo), EM ATENÇÃO (Laranja), ATRASADO (Vermelho),
   ATRASADO CRÍTICO (Roxo), SEM DADOS e DESATIVADA. As faixas são as de `DockStays`; abaixo de 30 s aparece LIVRE.
@@ -121,7 +123,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   `getProfiles` devolve o nome em `"name"`; `start` e `stop` recebem `"profile"` (com `"name"` o aparelho responde erro 2104).
   Erro de permissão vem com HTTP 200 e `"not authorized"`; o usuário precisa de permissão para sirene e luz.
 - **Testar cores** acende cada perfil em sequência (`Signals:DemoStepSeconds`, padrão 5 s) e volta à cor real.
-- Cenários 2 a 5 (tempo na área) **não** devem ser vinculados à D01: a faixa é calculada pelo coletor a partir do cenário 1.
+- Cenários 2 a 5 (tempo na área) **não** devem ser vinculados à D05: a faixa é calculada pelo coletor a partir do cenário 1.
 
 ## Regras de negócio
 
@@ -143,7 +145,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   - Silêncio máximo: 120 s.
   - Registros isolados (1.0.23, `IsolatedPresenceFilter`): presença com menos de 3 s (`IsolatedMaxSeconds`), com 15 s de vaga vazia
     antes e depois (`IsolatedGapSeconds`) **e** vazio além da tolerância de um dos lados, não conta (empilhadeira cruzando a vaga).
-    Não usar a regra simples "3 s / 15 s dos dois lados": na D01 ela cortaria 3 permanências reais em 28 h. O filtro não separa
+    Não usar a regra simples "3 s / 15 s dos dois lados": na D05 ela cortaria 3 permanências reais em 28 h. O filtro não separa
     dois caminhões quando todas as pausas são menores que a tolerância.
 - `ScenarioANY` não pode ser vinculado a uma doca. Desde a 1.0.12, regra de contagem (CrosslineCounting) também não:
   o total é acumulado e não indica doca ocupada.
@@ -173,7 +175,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Decisão do usuário (17/12/2026): o coletor gera as análises sozinho. Etapa 1, feita: regras fixas no coletor, sem IA nem internet
   (`Core/Quality`, tela **Qualidade**, `GET /api/quality`). Etapa 2, **não feita**: resumo em linguagem natural pela API do Claude,
   opcional e desligado por padrão, enviando só números agregados (nada de eventos brutos nem placas).
-- As regras vieram da investigação de 17/12 na D01: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
+- As regras vieram da investigação de 17/12 na D05: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
   detecção instável e veículos cruzando a vaga. A IA não entra no caminho em tempo real (cor do sinalizador e permanência).
 
 ## Turnos e turmas (coletor 1.0.25)
@@ -228,7 +230,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
    - 1.0.22 (placas): conferir os campos do LPV numa câmera real; aplicar `docs/placas-lpv.sql`; confirmar a regra de iniciar a coleta.
 2. Cliente com contagem de pessoas (1.0.9 → 1.0.21): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
-3. Validar numa câmera real o alarme e o tempo da D01, e se o texto volta depois de reiniciar a câmera.
+3. Validar numa câmera real o alarme e o tempo da D05, e se o texto volta depois de reiniciar a câmera.
 4. Avaliar o acesso restrito para o coletor do cliente: hoje ele provavelmente usa o usuário administrador do banco.
 - `scripts/install-service.ps1` deve falhar no PowerShell 5.1: `AutomaticDelayedStart` só existe no PowerShell 7.
   Até corrigir, criar o serviço com `New-Service ... -StartupType Automatic`.
@@ -261,7 +263,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
 - Separação por cliente e site e contagem de pessoas aplicadas no Supabase Docas.
 - Coletor 1.0.17 na `main`, com a 1.0.16 incluída.
-- Sinalizador D4200-VE da D01 funcionando no teste (15/12/2026), com Testar e Testar cores.
+- Sinalizador D4200-VE da D05 funcionando no teste (15/12/2026), com Testar e Testar cores.
 
 ## Cuidados
 
