@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, RecordingOverview, RecordingTriggerOptions, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -55,6 +55,11 @@ export const collectorApi = {
   updateSummaryOverlay: (body: Omit<OverlayOptions, "enabled"> & { cameraId: number | null }) => apiSend<OverlayOverview>("PUT", "/api/overlays/summary", body),
   testOverlay: (cameraId: number) => apiSend<string>("POST", `/api/overlays/cameras/${cameraId}/test`),
 
+  recording: () => data(apiGet<RecordingOverview>("/api/recording")),
+  updateRecording: ({ dockCode, ...body }: RecordingTriggerOptions & { dockCode: string }) =>
+    data(apiSend<RecordingOverview>("PUT", `/api/recording/docks/${encodeURIComponent(dockCode)}`, body)),
+  removeRecording: (dockCode: string) => data(apiSend<RecordingOverview>("DELETE", `/api/recording/docks/${encodeURIComponent(dockCode)}`)),
+  testRecording: (dockCode: string) => data(apiSend<RecordingOverview>("POST", `/api/recording/docks/${encodeURIComponent(dockCode)}/test`)),
   signals: () => data(apiGet<SignalOverview>("/api/signals")),
   updateSignal: (dockCode: string, body: SignalOptions) => apiSend<SignalOverview>("PUT", `/api/signals/docks/${encodeURIComponent(dockCode)}`, body),
   removeSignal: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}`),
