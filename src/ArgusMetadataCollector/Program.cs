@@ -51,6 +51,7 @@ try
     builder.Services.AddHostedService<LiveReplicationWorker>();
     builder.Services.AddHostedService<OverlayWorker>();
     builder.Services.AddHostedService<SignalWorker>();
+    builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Recording.RecordingTriggerWorker>();
     builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Plates.PlateCaptureWorker>();
 
     var app = builder.Build();

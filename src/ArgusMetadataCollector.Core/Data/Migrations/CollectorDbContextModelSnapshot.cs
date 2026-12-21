@@ -442,6 +442,39 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("DockNotifications");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockRecordingTrigger", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("CameraId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DockCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int>("Port")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("CameraId");
+
+                    b.HasIndex("DockCode")
+                        .IsUnique();
+
+                    b.ToTable("DockRecordingTriggers");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockSignal", b =>
                 {
                     b.Property<int>("Id")
@@ -1135,6 +1168,15 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .WithMany()
                         .HasForeignKey("CameraId")
                         .OnDelete(DeleteBehavior.Restrict)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockRecordingTrigger", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.Camera", null)
+                        .WithMany()
+                        .HasForeignKey("CameraId")
+                        .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });
 

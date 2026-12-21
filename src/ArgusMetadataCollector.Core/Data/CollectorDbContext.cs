@@ -31,6 +31,7 @@ public class CollectorDbContext : DbContext
     public DbSet<OverlayConfiguration> OverlayConfigurations => Set<OverlayConfiguration>();
     public DbSet<CameraOverlay> CameraOverlays => Set<CameraOverlay>();
     public DbSet<DockSignal> DockSignals => Set<DockSignal>();
+    public DbSet<DockRecordingTrigger> DockRecordingTriggers => Set<DockRecordingTrigger>();
     public DbSet<PeopleCounter> PeopleCounters => Set<PeopleCounter>();
     public DbSet<PlateRead> PlateReads => Set<PlateRead>();
     public DbSet<PlateDockLink> PlateDockLinks => Set<PlateDockLink>();

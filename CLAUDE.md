@@ -23,8 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.25** (18/12/2026, ramo `claude/turnos-turmas`). A 1.0.23 está na `main` (tag `v1.0.23`).
-  A 1.0.24 (ramo `claude/replica-permanencia-orfa`, sem PR) já está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.26** (18/12/2026, ramo `claude/gravacao-entrada-virtual`). A 1.0.25 está na `main` (tag `v1.0.25`) e instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -32,6 +31,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.24: a réplica apaga a linha de `dock_stays` com o início antigo quando a entrada de uma permanência muda (evita duplicado
     depois de troca de versão ou de configuração).
     1.0.25: tela **Turnos e turmas**, com a configuração guardada no Supabase.
+    1.0.26: tela **Gravação**: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -40,11 +40,13 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
 - **Instalações:**
-  - Teste: Windows DESKTOP-MB82VKE, docas (D01), com o sinalizador D4200-VE (172.16.0.221). Rodou a 1.0.19 até
+  - Teste: Windows DESKTOP-MB82VKE, docas (D05), com o sinalizador D4200-VE (172.16.0.221). Rodou a 1.0.19 até
     17/12/2026 05:39 e está na **1.0.22** desde 05:51 desse dia (conferido no log e no Supabase). Tolerância de 60 s.
   - Um cliente em produção, **1.0.9**, com contagem de pessoas, replicando para o Supabase Docas. O nome do cliente
     não vai para o repositório (é público): dados de cliente ficam em `privado/`, que está no `.gitignore`.
-- **Câmera de teste:** 172.16.0.222. Só a D01 é real. Os cenários 1 a 5 são da mesma D01.
+- **Câmera de teste:** 172.16.0.222. Só a D05 é real. Os cenários 1 a 5 são da mesma D05.
+- **Código da doca de teste: D05.** Até 19/12/2026 estava cadastrada por engano como D01; o vínculo foi refeito e o histórico no
+  Supabase foi trocado para D05 (permanências, revisões e relatório semanal). Registros desta sessão anteriores a essa data citam D01.
 - **Supabase Docas:**
   - ref `hzewajffirtjmoanyfiy`, região us-west-2, plano Pro.
   - O coletor conecta pelo Session pooler (porta 5432) e exige o certificado CA.
@@ -84,7 +86,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - **Campos:**
   - `{entradas}`, `{saidas}`, `{total}`: contagem de pessoas. Só estes exigem regra de cruzamento de linha, escolhida por
     câmera (o nome só sugere o sentido).
-  - `{alarme:D01}`: situação da doca. `{tempo:D01}`: tempo desde a entrada, em minutos (`41 min`, `1 h 11 min`).
+  - `{alarme:D05}`: situação da doca. `{tempo:D05}`: tempo desde a entrada, em minutos (`41 min`, `1 h 11 min`).
     A doca precisa de cenário vinculado e pode aparecer em qualquer câmera.
 - **Nomes dos alarmes** (`Overlay:DockLevelTexts`): LIVRE, EM USO (Amarelo), EM ATENÇÃO (Laranja), ATRASADO (Vermelho),
   ATRASADO CRÍTICO (Roxo), SEM DADOS e DESATIVADA. As faixas são as de `DockStays`; abaixo de 30 s aparece LIVRE.
@@ -96,6 +98,17 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Sem coleta por mais de 30 s: `SEM DADOS`. Configuração em `Overlay:*` no `appsettings.json`.
 - A contagem de pessoas já apareceu no vídeo de uma câmera real (12/12/2026). Alarme e tempo das docas e texto livre:
   **testados só com câmera simulada**.
+
+## Gravação das docas (coletor 1.0.26)
+
+- Pedido do usuário (18/12/2026): a câmera nem sempre grava; gravar enquanto houver caminhão e, fora disso, seguir a gravação por
+  movimento. A gravação é feita no **AXIS Camera Station**. Opção escolhida: o coletor comanda uma **entrada virtual** da câmera
+  (VAPIX `virtualinput/activate.cgi` com `duration`), e uma regra do Camera Station grava enquanto ela está ligada.
+- `Core/Recording` (`RecordingTriggerService`, `RecordingTriggerWorker`, `AxisVirtualInputClient`), tabela local `DockRecordingTriggers`,
+  `RecordingController` (`/api/recording`), tela `/gravacao`. Estado em memória: ao reiniciar, a entrada desliga sozinha pelo prazo.
+- **Não testado numa câmera real nem com o Camera Station**; só com a câmera simulada dos testes.
+- Motivação: casos como 18/12 01:35 (troca rápida unida pelo coletor) não puderam ser conferidos por falta de gravação. A regra de
+  "troca rápida" ficou em aberto: na medição de 17-18/12, trechos de 90 s só com relances cortariam 7 de 54 permanências.
 
 ## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
 
@@ -110,7 +123,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   `getProfiles` devolve o nome em `"name"`; `start` e `stop` recebem `"profile"` (com `"name"` o aparelho responde erro 2104).
   Erro de permissão vem com HTTP 200 e `"not authorized"`; o usuário precisa de permissão para sirene e luz.
 - **Testar cores** acende cada perfil em sequência (`Signals:DemoStepSeconds`, padrão 5 s) e volta à cor real.
-- Cenários 2 a 5 (tempo na área) **não** devem ser vinculados à D01: a faixa é calculada pelo coletor a partir do cenário 1.
+- Cenários 2 a 5 (tempo na área) **não** devem ser vinculados à D05: a faixa é calculada pelo coletor a partir do cenário 1.
 
 ## Regras de negócio
 
@@ -132,7 +145,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   - Silêncio máximo: 120 s.
   - Registros isolados (1.0.23, `IsolatedPresenceFilter`): presença com menos de 3 s (`IsolatedMaxSeconds`), com 15 s de vaga vazia
     antes e depois (`IsolatedGapSeconds`) **e** vazio além da tolerância de um dos lados, não conta (empilhadeira cruzando a vaga).
-    Não usar a regra simples "3 s / 15 s dos dois lados": na D01 ela cortaria 3 permanências reais em 28 h. O filtro não separa
+    Não usar a regra simples "3 s / 15 s dos dois lados": na D05 ela cortaria 3 permanências reais em 28 h. O filtro não separa
     dois caminhões quando todas as pausas são menores que a tolerância.
 - `ScenarioANY` não pode ser vinculado a uma doca. Desde a 1.0.12, regra de contagem (CrosslineCounting) também não:
   o total é acumulado e não indica doca ocupada.
@@ -162,7 +175,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Decisão do usuário (17/12/2026): o coletor gera as análises sozinho. Etapa 1, feita: regras fixas no coletor, sem IA nem internet
   (`Core/Quality`, tela **Qualidade**, `GET /api/quality`). Etapa 2, **não feita**: resumo em linguagem natural pela API do Claude,
   opcional e desligado por padrão, enviando só números agregados (nada de eventos brutos nem placas).
-- As regras vieram da investigação de 17/12 na D01: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
+- As regras vieram da investigação de 17/12 na D05: vizinhos contados na vaga, quedas perto da tolerância, permanências cortadas,
   detecção instável e veículos cruzando a vaga. A IA não entra no caminho em tempo real (cor do sinalizador e permanência).
 
 ## Turnos e turmas (coletor 1.0.25)
@@ -173,15 +186,18 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Coletor: `Core/Shifts` (`ShiftCalculator`, `ShiftStore`, `ShiftConfigService`), `ShiftsController` (`/api/shifts`), tela `/turnos`.
   Usa a connection string da réplica. Tabelas `argus.shift_configs` (JSON por data de início de validade), `argus.shift_overrides`
   (ajuste de um dia) e `argus.shift_config_log`, criadas por `ReplicaSchema` (sem subir `Version`, como as de placas).
-- Supabase: `docs/turnos-turmas.sql`, **NÃO aplicado** (pedir ao usuário antes). Cria `turno_turma`, `v_stays_turno`,
-  `pesquisa_permanencias` e `resumo_turnos`. Testado em Postgres local com `v_dock_stays` simulada; as políticas `lovable_read`
-  (que dependem de `org.visible_collectors()`) **não foram exercitadas**.
+- Supabase: `docs/turnos-turmas.sql` **aplicado** (cria `turno_turma`, `v_stays_turno`, `pesquisa_permanencias` e `resumo_turnos`).
+  `docs/indicadores-turnos.sql` também aplicado: indicadores, mapa de calor e Pareto por turno e turma (`p_turma`).
 - Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
 - A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
   compara os dois em 850 instantes; ao mudar um, mude o outro.
-- **Não feito:** indicadores antigos (`dock_shift`, `kpi_docas`, `pareto_excessos`, relatório semanal) seguem com os 3 turnos de
-  `public.shift_settings`; página de pesquisa no painel (texto em `docs/lovable-turnos.md`, Lovable desconectado).
-- Falta o cliente informar a escala real (revezamento e data de referência). Proposta em PDF/Word entregue ao usuário (v3).
+- Painel: páginas `/turnos` e `/relatorios` no ramo `claude/turnos-turmas` do `dockside-yard-radar` (PR 1).
+- **Escala em vigor (gravada em 21/12/2026, retroativa):** revezamento **2x2**, 2 dias por turma, válida desde **16/12/2026**,
+  com data de referência 16/12/2026 nos dois turnos. A turma **C acompanha a A** e a **D acompanha a B**:
+  16-17/12 A/C, 18-19/12 B/D, 20-21/12 A/C, e assim por diante (01-02/01/2027 A/C, conferido com a escala de janeiro do cliente).
+  - Gravada direto no Supabase (a linha de 18/12, com 1 dia por turma, passou a valer desde 16/12), com registro em `shift_config_log`.
+  - Na tela Turnos, não salvar uma versão com início em 18/12: ela valeria por cima da escala 2x2 a partir desse dia.
+  - Antes de 16/12 as permanências ficam "Sem turno". A madrugada de 16/12 (00:00-05:59) é do turno da noite de 15/12 e aparece como turma D.
 
 ## Indicadores de eficiência (dez/2026)
 
@@ -217,7 +233,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
    - 1.0.22 (placas): conferir os campos do LPV numa câmera real; aplicar `docs/placas-lpv.sql`; confirmar a regra de iniciar a coleta.
 2. Cliente com contagem de pessoas (1.0.9 → 1.0.21): cadastrar cliente e site em `org`, ligar o coletor ao site,
    cadastrar as linhas IN/OUT em `people.counting_lines` e então atualizar o coletor.
-3. Validar numa câmera real o alarme e o tempo da D01, e se o texto volta depois de reiniciar a câmera.
+3. Validar numa câmera real o alarme e o tempo da D05, e se o texto volta depois de reiniciar a câmera.
 4. Avaliar o acesso restrito para o coletor do cliente: hoje ele provavelmente usa o usuário administrador do banco.
 - `scripts/install-service.ps1` deve falhar no PowerShell 5.1: `AutomaticDelayedStart` só existe no PowerShell 7.
   Até corrigir, criar o serviço com `New-Service ... -StartupType Automatic`.
@@ -250,7 +266,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - Relatório semanal: os seis cartões mostram a variação contra a semana anterior (Lovable, commit 510032f).
 - Separação por cliente e site e contagem de pessoas aplicadas no Supabase Docas.
 - Coletor 1.0.17 na `main`, com a 1.0.16 incluída.
-- Sinalizador D4200-VE da D01 funcionando no teste (15/12/2026), com Testar e Testar cores.
+- Sinalizador D4200-VE da D05 funcionando no teste (15/12/2026), com Testar e Testar cores.
 
 ## Cuidados
 
