@@ -186,15 +186,18 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Coletor: `Core/Shifts` (`ShiftCalculator`, `ShiftStore`, `ShiftConfigService`), `ShiftsController` (`/api/shifts`), tela `/turnos`.
   Usa a connection string da réplica. Tabelas `argus.shift_configs` (JSON por data de início de validade), `argus.shift_overrides`
   (ajuste de um dia) e `argus.shift_config_log`, criadas por `ReplicaSchema` (sem subir `Version`, como as de placas).
-- Supabase: `docs/turnos-turmas.sql`, **NÃO aplicado** (pedir ao usuário antes). Cria `turno_turma`, `v_stays_turno`,
-  `pesquisa_permanencias` e `resumo_turnos`. Testado em Postgres local com `v_dock_stays` simulada; as políticas `lovable_read`
-  (que dependem de `org.visible_collectors()`) **não foram exercitadas**.
+- Supabase: `docs/turnos-turmas.sql` **aplicado** (cria `turno_turma`, `v_stays_turno`, `pesquisa_permanencias` e `resumo_turnos`).
+  `docs/indicadores-turnos.sql` também aplicado: indicadores, mapa de calor e Pareto por turno e turma (`p_turma`).
 - Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
 - A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
   compara os dois em 850 instantes; ao mudar um, mude o outro.
-- **Não feito:** indicadores antigos (`dock_shift`, `kpi_docas`, `pareto_excessos`, relatório semanal) seguem com os 3 turnos de
-  `public.shift_settings`; página de pesquisa no painel (texto em `docs/lovable-turnos.md`, Lovable desconectado).
-- Falta o cliente informar a escala real (revezamento e data de referência). Proposta em PDF/Word entregue ao usuário (v3).
+- Painel: páginas `/turnos` e `/relatorios` no ramo `claude/turnos-turmas` do `dockside-yard-radar` (PR 1).
+- **Escala em vigor (gravada em 21/12/2026, retroativa):** revezamento **2x2**, 2 dias por turma, válida desde **16/12/2026**,
+  com data de referência 16/12/2026 nos dois turnos. A turma **C acompanha a A** e a **D acompanha a B**:
+  16-17/12 A/C, 18-19/12 B/D, 20-21/12 A/C, e assim por diante (01-02/01/2027 A/C, conferido com a escala de janeiro do cliente).
+  - Gravada direto no Supabase (a linha de 18/12, com 1 dia por turma, passou a valer desde 16/12), com registro em `shift_config_log`.
+  - Na tela Turnos, não salvar uma versão com início em 18/12: ela valeria por cima da escala 2x2 a partir desse dia.
+  - Antes de 16/12 as permanências ficam "Sem turno". A madrugada de 16/12 (00:00-05:59) é do turno da noite de 15/12 e aparece como turma D.
 
 ## Indicadores de eficiência (dez/2026)
 
