@@ -30,7 +30,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registra banco SQLite, parser, importação, câmeras e sessões de coleta.
-    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c>, <c>RecordingTriggerWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
+    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c>, <c>RecordingTriggerWorker</c>, <c>StayPhotoWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
     /// <c>baseDirectory</c> resolve <see cref="StorageSettings.DatabasePath"/> relativo.
     /// </summary>
     public static IServiceCollection AddCollectorCore(this IServiceCollection services, IConfiguration configuration, string baseDirectory)
@@ -45,6 +45,7 @@ public static class ServiceCollectionExtensions
         services.Configure<OverlaySettings>(configuration.GetSection("Overlay"));
         services.Configure<SignalSettings>(configuration.GetSection("Signals"));
         services.Configure<RecordingTriggerSettings>(configuration.GetSection("Recording"));
+        services.Configure<StayPhotoSettings>(configuration.GetSection("Photos"));
         services.Configure<PlateSettings>(configuration.GetSection("Plates"));
         services.Configure<DetectionQualitySettings>(configuration.GetSection("DetectionQuality"));
         services.TryAddSingleton(TimeProvider.System);
@@ -61,6 +62,9 @@ public static class ServiceCollectionExtensions
             DefaultTimeout = Math.Max(1, storage.BusyTimeoutMs / 1000),
             Pooling = true
         }.ToString();
+
+        var photos = configuration.GetSection("Photos").Get<StayPhotoSettings>() ?? new StayPhotoSettings();
+        services.AddSingleton(new Photos.StayPhotoStore(Path.IsPathRooted(photos.Directory) ? photos.Directory : Path.Combine(baseDirectory, photos.Directory)));
 
         services.AddDbContext<CollectorDbContext>(o => o.UseSqlite(connectionString));
         services.AddSingleton<IOnvifMetadataParser, OnvifMetadataParser>();
@@ -97,6 +101,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ISignalService, SignalService>();
         services.AddSingleton<Recording.RecordingTriggerRuntime>();
         services.AddScoped<Recording.IRecordingTriggerService, Recording.RecordingTriggerService>();
+        services.AddSingleton<Photos.StayPhotoRuntime>();
+        services.AddScoped<Photos.IStayPhotoService, Photos.StayPhotoService>();
         services.AddSingleton<PlateTriggerState>();
         services.AddScoped<IPlateService, PlateService>();
         services.AddScoped<Quality.IDetectionQualityService, Quality.DetectionQualityService>();

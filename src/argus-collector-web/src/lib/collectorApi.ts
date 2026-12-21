@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, RecordingOverview, RecordingTriggerOptions, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, RecordingOverview, RecordingTriggerOptions, DockPhotoOptions, PhotoOverview, StayPhotoFilters, StayPhotoPage, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -60,6 +60,26 @@ export const collectorApi = {
     data(apiSend<RecordingOverview>("PUT", `/api/recording/docks/${encodeURIComponent(dockCode)}`, body)),
   removeRecording: (dockCode: string) => data(apiSend<RecordingOverview>("DELETE", `/api/recording/docks/${encodeURIComponent(dockCode)}`)),
   testRecording: (dockCode: string) => data(apiSend<RecordingOverview>("POST", `/api/recording/docks/${encodeURIComponent(dockCode)}/test`)),
+  photos: () => data(apiGet<PhotoOverview>("/api/photos")),
+  updatePhotos: ({ dockCode, ...body }: DockPhotoOptions & { dockCode: string }) =>
+    data(apiSend<PhotoOverview>("PUT", `/api/photos/docks/${encodeURIComponent(dockCode)}`, body)),
+  removePhotos: (dockCode: string) => data(apiSend<PhotoOverview>("DELETE", `/api/photos/docks/${encodeURIComponent(dockCode)}`)),
+  stayPhotos: (filters: StayPhotoFilters) => data(apiGet<StayPhotoPage>("/api/photos/stays", filters)),
+  photoUrl: (photoId: number) => buildUrl(`/api/photos/${photoId}`),
+  /** Foto de teste (JPEG, não guardada); devolve um endereço local para exibir e liberar depois. */
+  testPhoto: async (dockCode: string): Promise<string> => {
+    let res: Response;
+    try {
+      res = await fetch(buildUrl(`/api/photos/docks/${encodeURIComponent(dockCode)}/test`), { method: "POST" });
+    } catch {
+      throw new ApiError("Serviço do coletor inacessível. Verifique se o serviço Windows está em execução.", 0);
+    }
+    if (!res.ok || !(res.headers.get("Content-Type") ?? "").startsWith("image/")) {
+      const body = await res.json().catch(() => null) as { message?: string } | null;
+      throw new ApiError(body?.message || `Falha ao tirar a foto (HTTP ${res.status}).`, res.status);
+    }
+    return URL.createObjectURL(await res.blob());
+  },
   signals: () => data(apiGet<SignalOverview>("/api/signals")),
   updateSignal: (dockCode: string, body: SignalOptions) => apiSend<SignalOverview>("PUT", `/api/signals/docks/${encodeURIComponent(dockCode)}`, body),
   removeSignal: (dockCode: string) => apiSend<SignalOverview>("DELETE", `/api/signals/docks/${encodeURIComponent(dockCode)}`),

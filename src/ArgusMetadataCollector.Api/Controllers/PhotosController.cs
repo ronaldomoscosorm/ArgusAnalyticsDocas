@@ -1,0 +1,109 @@
+using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.Logging;
+using RMTecnologia.ArgusMetadataCollector.Api.Models;
+using RMTecnologia.ArgusMetadataCollector.Api.Security;
+using RMTecnologia.ArgusMetadataCollector.Core.Photos;
+using Swashbuckle.AspNetCore.Annotations;
+
+namespace RMTecnologia.ArgusMetadataCollector.Api.Controllers;
+
+/// <summary>Fotos de conferência das permanências: entrada, saída e momentos suspeitos de troca de caminhão.</summary>
+[ApiController]
+[Route("api/photos")]
+[ApiExplorerSettings(GroupName = "photos")]
+[Authorize(Policy = ConditionalAuthorizationHandler.PolicyName)]
+[Tags("Fotos")]
+public class PhotosController : BaseApiController
+{
+    private readonly IStayPhotoService _photos;
+    private readonly ILogger<PhotosController> _logger;
+
+    public PhotosController(IStayPhotoService photos, ILogger<PhotosController> logger)
+    {
+        _photos = photos ?? throw new ArgumentNullException(nameof(photos));
+        _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+    }
+
+    [HttpGet]
+    [SwaggerOperation(Summary = "Docas, configuração das fotos e situação",
+        Description = @"Docas com vínculo vigente e as que têm fotos configuradas. `state`: Disabled, Idle (doca livre), Capturing (permanência em andamento,
+tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `storedPhotos` e `storedBytes` somam todas as docas.",
+        OperationId = "GetPhotoSettings")]
+    [ProducesResponseType(typeof(ApiResponse<PhotoOverview>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetAsync(CancellationToken cancellationToken) =>
+        Ok(Success(await _photos.GetAsync(cancellationToken), "Fotos das docas."));
+
+    [HttpPut("docks/{dockCode}")]
+    [SwaggerOperation(Summary = "Configura as fotos de uma doca", Description = "`cameraId` é a câmera que tira as fotos (normalmente a mesma da doca).",
+        OperationId = "UpdateDockPhotos")]
+    [ProducesResponseType(typeof(ApiResponse<PhotoOverview>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> UpdateAsync([SwaggerParameter("Doca", Required = true)] string dockCode, [FromBody] UpdateDockPhotoRequest request,
+        CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("PUT /api/photos/docks/{Dock} | câmera={CameraId} ligado={Enabled} | TraceId={TraceId}",
+            dockCode, request.CameraId, request.Enabled, CurrentTraceId);
+        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled), cancellationToken),
+            request.Enabled ? "Fotos da doca salvas." : "Fotos da doca desligadas."));
+    }
+
+    [HttpDelete("docks/{dockCode}")]
+    [SwaggerOperation(Summary = "Remove a configuração das fotos de uma doca", Description = "As fotos já guardadas ficam até o prazo de guarda.",
+        OperationId = "RemoveDockPhotos")]
+    [ProducesResponseType(typeof(ApiResponse<PhotoOverview>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> RemoveAsync([SwaggerParameter("Doca", Required = true)] string dockCode, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("DELETE /api/photos/docks/{Dock} | TraceId={TraceId}", dockCode, CurrentTraceId);
+        return Ok(Success(await _photos.RemoveAsync(dockCode, cancellationToken), "Configuração das fotos removida."));
+    }
+
+    [HttpPost("docks/{dockCode}/test")]
+    [SwaggerOperation(Summary = "Tira uma foto de teste", Description = "Devolve a foto JPEG, sem guardar. 502 quando a câmera não responde ou recusa.",
+        OperationId = "TestDockPhoto")]
+    [Produces("image/jpeg", "application/json")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status502BadGateway)]
+    public async Task<IActionResult> TestAsync([SwaggerParameter("Doca", Required = true)] string dockCode, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("POST /api/photos/docks/{Dock}/test | TraceId={TraceId}", dockCode, CurrentTraceId);
+        try
+        {
+            return File(await _photos.TestAsync(dockCode, cancellationToken), "image/jpeg");
+        }
+        catch (StayPhotoException ex)
+        {
+            return StatusCode(StatusCodes.Status502BadGateway, Failure<object>(ex.Message));
+        }
+    }
+
+    [HttpGet("stays")]
+    [SwaggerOperation(Summary = "Permanências com fotos",
+        Description = "Da mais recente para a mais antiga. `suspect` marca possível troca de caminhão; `reasons` diz quando e por quê, em horário de Brasília.",
+        OperationId = "ListStayPhotos")]
+    [ProducesResponseType(typeof(ApiResponse<StayPhotoPage>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> ListAsync([FromQuery] StayPhotoFilterRequest filter, CancellationToken cancellationToken)
+    {
+        var page = await _photos.ListAsync(new StayPhotoQuery(filter.Dock, filter.From?.ToUniversalTime(), filter.To?.ToUniversalTime(), filter.SuspectOnly,
+            filter.Page, filter.PageSize), cancellationToken);
+        return Ok(Success(page, $"{page.Total} permanência(s) com fotos.", page.Total));
+    }
+
+    [HttpGet("{photoId:long}")]
+    [SwaggerOperation(Summary = "Arquivo JPEG de uma foto", OperationId = "GetStayPhoto")]
+    [Produces("image/jpeg", "application/json")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> PhotoAsync(long photoId, CancellationToken cancellationToken)
+    {
+        var path = await _photos.PhotoFileAsync(photoId, cancellationToken);
+        if (path is null)
+            return NotFound(Failure<object>($"Foto {photoId} não encontrada (pode ter passado do prazo de guarda)."));
+        Response.Headers.CacheControl = "private, max-age=86400";
+        return PhysicalFile(path, "image/jpeg");
+    }
+}

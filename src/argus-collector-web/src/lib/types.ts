@@ -423,3 +423,23 @@ export type DockRecordingView = {
 export type RecordingOverview = {
   docks: DockRecordingView[]; cameras: { cameraId: number; name: string; host: string }[]; holdSeconds: number; refreshIntervalSeconds: number; testSeconds: number;
 };
+
+/** Fotos de conferência das permanências. */
+export type DockPhotoOptions = { cameraId: number; enabled: boolean };
+export type DockPhotoState = "Disabled" | "Idle" | "Capturing" | "Failed";
+export type DockPhotoView = {
+  dockCode: string; situation: string; occupied: boolean; options: DockPhotoOptions | null; cameraName: string | null; state: DockPhotoState;
+  currentStayStartUtc: string | null; currentPhotos: number; lastCaptureUtc: string | null; lastError: string | null; nextAttemptUtc: string | null;
+};
+export type PhotoOverview = {
+  docks: DockPhotoView[]; cameras: { cameraId: number; name: string; host: string }[]; captureIntervalSeconds: number; retentionDays: number;
+  storedPhotos: number; storedBytes: number;
+};
+export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect";
+export type StayPhotoView = { id: number; kind: StayPhotoKind; capturedAtUtc: string; note: string | null; bytes: number };
+export type StayPhotoSetView = {
+  id: number; dockCode: string; stayStartUtc: string; stayEndUtc: string | null; durationSeconds: number | null; level: string | null;
+  suspect: boolean; reasons: string[]; finalized: boolean; photos: StayPhotoView[];
+};
+export type StayPhotoPage = { items: StayPhotoSetView[]; total: number; page: number; pageSize: number };
+export type StayPhotoFilters = { dock?: string; suspectOnly?: boolean; page?: number; pageSize?: number };

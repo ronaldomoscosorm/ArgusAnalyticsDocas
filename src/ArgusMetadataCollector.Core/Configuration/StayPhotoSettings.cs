@@ -1,0 +1,47 @@
+namespace RMTecnologia.ArgusMetadataCollector.Core.Configuration;
+
+/// <summary>Parâmetros das fotos de conferência das permanências (seção <c>Photos</c>). A câmera de cada doca fica na tela Fotos.</summary>
+public class StayPhotoSettings
+{
+    /// <summary>Pasta das fotos; relativa à pasta do serviço (padrão <c>data/photos</c>).</summary>
+    public string Directory { get; set; } = "data/photos";
+
+    /// <summary>Intervalo de verificação das docas (padrão 10 s).</summary>
+    public int UpdateIntervalSeconds { get; set; } = 10;
+
+    /// <summary>Intervalo entre fotos enquanto a doca está ocupada (padrão 60 s).</summary>
+    public int CaptureIntervalSeconds { get; set; } = 60;
+
+    /// <summary>Resolução pedida à câmera (padrão <c>1280x720</c>); vazio usa a da câmera.</summary>
+    public string Resolution { get; set; } = "1280x720";
+
+    /// <summary>Compressão JPEG da Axis, de 0 a 100 (padrão 30; maior = arquivo menor).</summary>
+    public int Compression { get; set; } = 30;
+
+    /// <summary>Dias que as fotos ficam guardadas (padrão 30).</summary>
+    public int RetentionDays { get; set; } = 30;
+
+    /// <summary>Tempo limite de cada foto (padrão 10 s).</summary>
+    public int RequestTimeoutSeconds { get; set; } = 10;
+
+    /// <summary>Tempo sem conexão com a coleta da câmera da doca até ela ser tratada como sem dados (padrão 30 s).</summary>
+    public int StaleAfterSeconds { get; set; } = 30;
+
+    /// <summary>Maior espera entre tentativas após falhas seguidas (padrão 60 s).</summary>
+    public int MaxRetryDelaySeconds { get; set; } = 60;
+
+    /// <summary>Espera depois que a doca fica livre para escolher as fotos, com os eventos já gravados (padrão 15 s).</summary>
+    public int FinalizeAfterSeconds { get; set; } = 15;
+
+    /// <summary>Vaga vazia, abaixo da tolerância, a partir da qual o momento é suspeito de troca (padrão 20 s).</summary>
+    public int SuspectGapSeconds { get; set; } = 20;
+
+    /// <summary>Janela usada para contar quedas seguidas (padrão 5 min).</summary>
+    public int SuspectWindowMinutes { get; set; } = 5;
+
+    /// <summary>Quedas na janela a partir das quais o trecho é suspeito (padrão 20).</summary>
+    public int SuspectDropsPerWindow { get; set; } = 20;
+
+    /// <summary>Momentos suspeitos guardados por permanência, cada um com a foto de antes e a de depois (padrão 3).</summary>
+    public int MaxSuspicions { get; set; } = 3;
+}

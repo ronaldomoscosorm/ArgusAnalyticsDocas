@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.26** (18/12/2026, ramo `claude/gravacao-entrada-virtual`). A 1.0.25 está na `main` (tag `v1.0.25`) e instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.27** (21/12/2026, ramo `claude/fotos-permanencias`). A 1.0.26 está na `main`; a 1.0.25 está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -32,10 +32,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     depois de troca de versão ou de configuração).
     1.0.25: tela **Turnos e turmas**, com a configuração guardada no Supabase.
     1.0.26: tela **Gravação**: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar.
+    1.0.27: tela **Fotos**: fotos de conferência das permanências (entrada, saída e momentos suspeitos de troca de caminhão).
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`) e 1.0.22 (`PlateReads`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`) e 1.0.27 (`StayPhotos`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -109,6 +110,22 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - **Não testado numa câmera real nem com o Camera Station**; só com a câmera simulada dos testes.
 - Motivação: casos como 18/12 01:35 (troca rápida unida pelo coletor) não puderam ser conferidos por falta de gravação. A regra de
   "troca rápida" ficou em aberto: na medição de 17-18/12, trechos de 90 s só com relances cortariam 7 de 54 permanências.
+
+## Fotos de conferência das permanências (coletor 1.0.27)
+
+- Pedido do usuário (21/12/2026), proposta aprovada: conferir se uma permanência longa foi de um caminhão ou de dois em sequência
+  (troca rápida em que a câmera nunca vê 60 s de vaga vazia; casos de 21/12 na D05: 01:09-02:36, 02:41-04:23, 07:45-09:47).
+- `Core/Photos` (`StayPhotoService`, `StayPhotoWorker`, `StayPhotoAnalyzer`, `AxisSnapshotClient` com VAPIX `jpg/image.cgi`), tabelas locais
+  `DockPhotoSettings`, `StayPhotoSets` e `StayPhotos`, `PhotosController` (`/api/photos`), tela `/fotos`. Desligado por doca até configurar.
+- Com a doca ocupada, uma foto a cada 60 s (`Photos:CaptureIntervalSeconds`). Ao terminar a permanência (15 s depois de a doca ficar livre),
+  confere o início e o fim no cálculo do coletor e guarda: **entrada**, **saída** (a última foto até a volta a zero; as tiradas na tolerância,
+  com a vaga vazia, saem) e a de antes e a de depois de até 3 **momentos suspeitos**: vaga vazia por 20 s ou mais abaixo da tolerância,
+  20 quedas ou mais em 5 min, ou 2 veículos na área. As demais fotos são apagadas.
+- Fotos só no computador do coletor, em `data/photos` (`Photos:Directory`), por 30 dias (`Photos:RetentionDays`), apagadas automaticamente.
+  Decisão por LGPD (placas e pessoas): não vão ao Supabase nem ao painel aberto; etapa 2 (painel com login) depende de nova aprovação.
+- A seção `Photos` do `appsettings.json` é opcional: o pacote de atualização não traz o `appsettings.json`, e os padrões valem sem ela.
+- O usuário da câmera precisa do perfil **Visualizador** ou superior. **Não testado numa câmera real**; só com a câmera simulada dos testes
+  (`StayPhotoTests`, 11 testes; `Photos.test.tsx`, 5 testes).
 
 ## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
 

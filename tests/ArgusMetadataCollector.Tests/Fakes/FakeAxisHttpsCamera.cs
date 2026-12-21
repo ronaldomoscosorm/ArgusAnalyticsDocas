@@ -129,6 +129,15 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Maior entrada virtual que a câmera tem; acima dela, responde com erro.</summary>
     public int VirtualInputCount { get; set; } = 64;
 
+    /// <summary>Consultas aceitas à foto JPEG (<c>jpg/image.cgi</c>), com a query string.</summary>
+    public List<string> SnapshotCalls { get; } = new();
+
+    /// <summary>Status HTTP forçado na foto JPEG.</summary>
+    public int? SnapshotFailure { get; set; }
+
+    /// <summary>Texto devolvido com HTTP 200 no lugar da imagem (como a Axis faz com resolução inválida).</summary>
+    public string? SnapshotTextError { get; set; }
+
     /// <summary>Status HTTP forçado na API de sirene e luz.</summary>
     public int? SirenFailure { get; set; }
 
@@ -288,6 +297,18 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
         }
         app.MapGet("/axis-cgi/virtualinput/activate.cgi", (HttpContext context) => VirtualInput(context, true));
         app.MapGet("/axis-cgi/virtualinput/deactivate.cgi", (HttpContext context) => VirtualInput(context, false));
+        app.MapGet("/axis-cgi/jpg/image.cgi", (HttpContext context) =>
+        {
+            if (self!.SnapshotFailure is { } status)
+                return Results.StatusCode(status);
+            if (!Authorized(context))
+                return Results.StatusCode(401);
+            if (self.SnapshotTextError is { } text)
+                return Results.Text(text, "text/plain");
+            self.SnapshotCalls.Add(context.Request.QueryString.Value ?? string.Empty);
+            // JPEG mínimo: marcador de início, um número da foto e marcador de fim.
+            return Results.Bytes(new byte[] { 0xFF, 0xD8, 0xFF, 0xE0, (byte)self.SnapshotCalls.Count, 0xFF, 0xD9 }, "image/jpeg");
+        });
 
         bool Authorized(HttpContext context)
         {
