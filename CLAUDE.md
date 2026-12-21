@@ -186,12 +186,20 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Coletor: `Core/Shifts` (`ShiftCalculator`, `ShiftStore`, `ShiftConfigService`), `ShiftsController` (`/api/shifts`), tela `/turnos`.
   Usa a connection string da réplica. Tabelas `argus.shift_configs` (JSON por data de início de validade), `argus.shift_overrides`
   (ajuste de um dia) e `argus.shift_config_log`, criadas por `ReplicaSchema` (sem subir `Version`, como as de placas).
-- Supabase: `docs/turnos-turmas.sql` **aplicado** (cria `turno_turma`, `v_stays_turno`, `pesquisa_permanencias` e `resumo_turnos`).
-  `docs/indicadores-turnos.sql` também aplicado: indicadores, mapa de calor e Pareto por turno e turma (`p_turma`).
+- Supabase: `docs/turnos-turmas.sql`, **aplicado pelo usuário em 18/12/2026** (pode ser rodado de novo). Cria `turno_turma`,
+  `v_stays_turno`, `pesquisa_permanencias`, `resumo_turnos` e `turnos_configurados` (legenda do painel; esta foi acrescentada depois
+  e exige rodar o script de novo). Leitura como `anon` conferida no Supabase real.
 - Regras: vale o turno da **entrada**; turno da noite vale pela data em que começou; "equipe" passou a se chamar **turma**.
 - A regra de turno existe em dois lugares (C# e SQL). O teste `Supabase_classifies_and_searches_like_the_collector_in_postgres`
   compara os dois em 850 instantes; ao mudar um, mude o outro.
-- Painel: páginas `/turnos` e `/relatorios` no ramo `claude/turnos-turmas` do `dockside-yard-radar` (PR 1).
+- Indicadores por turno configurado e por turma: `docs/indicadores-turnos.sql` (desfazer: `-desfazer`), **aplicado pelo usuário no
+  Supabase em 18/12/2026** e conferido lendo como `anon`. Troca `v_stay_facts`, `dock_hourly`, `kpi_docas`, `heatmap_docas`, `pareto_excessos` e as versões `_site`
+  (novo parâmetro `p_turma`; dimensão `turma` no Pareto). Sem configuração válida vale o turno antigo, mostrado como `A (8 h)`.
+  Depois dele, **não rodar de novo** `indicadores-eficiencia.sql` nem `permanencias-suspeitas.sql` inteiros (recriam o formato antigo
+  e falham). O script de desfazer guarda as definições que estavam no Supabase em 18/12/2026.
+- Painel: páginas `/turnos` e `/relatorios` (PDF colorido, XLSX e CSV) e filtro de turma em Indicadores, no repositório
+  `dockside-yard-radar` (PR 1, com merge na `main` em 21/12/2026). O painel antigo mostra a tabela "Por turno" vazia depois do
+  SQL de indicadores, porque procurava os turnos fixos A, B e C; o painel novo corrige.
 - **Escala em vigor (gravada em 21/12/2026, retroativa):** revezamento **2x2**, 2 dias por turma, válida desde **16/12/2026**,
   com data de referência 16/12/2026 nos dois turnos. A turma **C acompanha a A** e a **D acompanha a B**:
   16-17/12 A/C, 18-19/12 B/D, 20-21/12 A/C, e assim por diante (01-02/01/2027 A/C, conferido com a escala de janeiro do cliente).
