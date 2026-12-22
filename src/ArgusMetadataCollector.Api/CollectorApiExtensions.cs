@@ -37,7 +37,8 @@ public static class CollectorApiExtensions
         ("plates", "Placas (License Plate Verifier)"),
         ("quality", "Qualidade da detecção"),
         ("shifts", "Turnos e turmas"),
-        ("recording", "Sinal de gravação")
+        ("recording", "Sinal de gravação"),
+        ("photos", "Fotos das permanências")
     };
 
     /// <summary>Controllers, Swagger, autenticação condicional e CORS. Requer <c>AddCollectorCore</c>.</summary>

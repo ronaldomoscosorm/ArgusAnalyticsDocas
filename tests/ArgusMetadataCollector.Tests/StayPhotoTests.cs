@@ -1,0 +1,318 @@
+using System.Net;
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using RMTecnologia.ArgusMetadataCollector.Core.Capture;
+using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
+using RMTecnologia.ArgusMetadataCollector.Core.Data;
+using RMTecnologia.ArgusMetadataCollector.Core.Docks;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
+using RMTecnologia.ArgusMetadataCollector.Core.Photos;
+using RMTecnologia.ArgusMetadataCollector.Core.Security;
+using RMTecnologia.ArgusMetadataCollector.Tests.Fakes;
+using Xunit;
+
+namespace RMTecnologia.ArgusMetadataCollector.Tests;
+
+public class StayPhotoTests
+{
+    private static readonly DateTime Noon = new(2026, 12, 21, 15, 0, 0, DateTimeKind.Utc);
+    private static readonly StayPhotoSettings Defaults = new();
+
+    // ---------- Regras (sem banco nem câmera) ----------
+
+    private static DockSample S(double seconds, int count) => new(Noon.AddSeconds(seconds), "1", count);
+
+    [Fact]
+    public void Short_drops_are_not_suspicious_but_a_long_gap_below_the_tolerance_is()
+    {
+        var samples = new[] { S(0, 1), S(100, 0), S(105, 1), S(300, 0), S(359, 1), S(600, 0) };
+        var found = StayPhotoAnalyzer.FindSuspicions(samples, Noon, Noon.AddSeconds(600), Defaults);
+        var only = Assert.Single(found);
+        Assert.Equal((Noon.AddSeconds(300), Noon.AddSeconds(359), 59d), (only.FromUtc, only.ToUtc, only.LongestGapSeconds));
+        // 12:00 em Brasília (UTC-3).
+        Assert.Equal("12:05:00 · vaga vazia por 59 s, 1 queda", only.Describe());
+    }
+
+    [Fact]
+    public void Many_drops_in_a_window_and_two_vehicles_are_suspicious()
+    {
+        var samples = new List<DockSample> { S(0, 1) };
+        for (var i = 0; i < 22; i++)
+        {
+            samples.Add(S(1000 + i * 10, 0));
+            samples.Add(S(1002 + i * 10, 1));
+        }
+        samples.Add(S(2000, 2));
+        samples.Add(S(2001, 1));
+        samples.Add(S(3000, 0));
+        var found = StayPhotoAnalyzer.FindSuspicions(samples, Noon, Noon.AddSeconds(3000), Defaults);
+        Assert.Equal(2, found.Count);
+        Assert.Equal((Noon.AddSeconds(1000), 22, false), (found[0].FromUtc, found[0].Drops, found[0].TwoVehicles));
+        Assert.True(found[1].TwoVehicles);
+        Assert.Contains("2 veículos na área", found[1].Describe());
+        // A volta a zero final é a saída, não um momento suspeito.
+        Assert.Empty(StayPhotoAnalyzer.FindSuspicions(new[] { S(0, 1), S(500, 0) }, Noon, Noon.AddSeconds(500), Defaults));
+    }
+
+    [Fact]
+    public void Keeps_at_most_the_strongest_moments_in_time_order()
+    {
+        var samples = new List<DockSample> { S(0, 1) };
+        foreach (var (at, gap) in new[] { (300, 21), (900, 50), (1500, 30), (2100, 45) })
+        {
+            samples.Add(S(at, 0));
+            samples.Add(S(at + gap, 1));
+        }
+        samples.Add(S(3000, 0));
+        var found = StayPhotoAnalyzer.FindSuspicions(samples, Noon, Noon.AddSeconds(3000), Defaults);
+        Assert.Equal(new[] { 50d, 30d, 45d }, found.Select(f => f.LongestGapSeconds));
+    }
+
+    [Fact]
+    public void Chooses_entry_exit_and_the_photos_around_each_suspicious_moment()
+    {
+        var photos = Enumerable.Range(0, 10).Select(i => new PhotoMoment(i + 1, Noon.AddSeconds(30 + i * 60))).ToList(); // 0:30, 1:30, ... 9:30
+        var suspicion = new StaySuspicion(Noon.AddSeconds(250), Noon.AddSeconds(280), 30, 1, false);
+        var end = Noon.AddSeconds(500);                                                                                    // saída às 8:20
+        var chosen = StayPhotoAnalyzer.Choose(photos, Noon, end, new[] { suspicion });
+        Assert.Equal(new[] { (1L, StayPhotoKind.Entry), (4L, StayPhotoKind.Suspect), (6L, StayPhotoKind.Suspect), (8L, StayPhotoKind.Exit) },
+            chosen.Select(c => (c.Id, c.Kind)));
+        Assert.StartsWith("Antes: ", chosen[1].Note);
+        Assert.StartsWith("Depois: ", chosen[2].Note);
+        // Todas as fotos depois da saída: nenhuma mostra o caminhão.
+        Assert.Empty(StayPhotoAnalyzer.Choose(photos, Noon, Noon.AddSeconds(10), Array.Empty<StaySuspicion>()));
+    }
+
+    [Fact]
+    public void Snapshot_path_asks_for_resolution_and_compression()
+    {
+        Assert.Equal("/axis-cgi/jpg/image.cgi?resolution=1280x720&compression=30", AxisSnapshotClient.PathFor("1280x720", 30));
+        Assert.Equal("/axis-cgi/jpg/image.cgi?compression=100", AxisSnapshotClient.PathFor(" ", 150));
+        Assert.Equal("D_05/2026-12-21/7_150000000.jpg", StayPhotoStore.RelativeName("D/05", 7, Noon));
+        var store = new StayPhotoStore(Path.Combine(Path.GetTempPath(), "fotos"));
+        Assert.Null(store.FullPath("../fora.jpg"));
+    }
+
+    // ---------- Serviço com banco e câmera simulados ----------
+
+    private sealed class ManualTime : TimeProvider
+    {
+        public DateTime Now { get; set; } = Noon;
+        public override DateTimeOffset GetUtcNow() => new(Now, TimeSpan.Zero);
+    }
+
+    /// <summary>Banco e câmera da doca D01 (cenário 1) simulados, com relógio manual.</summary>
+    private sealed class Site : IAsyncDisposable
+    {
+        private readonly System.Security.Cryptography.X509Certificates.X509Certificate2 _certificate = TestCertificates.CreateServer(ip: IPAddress.Loopback);
+        private int _session;
+
+        public TestDatabase Db { get; private set; } = null!;
+        public ManualTime Time { get; } = new();
+        public int CameraId { get; private set; }
+        public FakeAxisHttpsCamera Camera { get; private set; } = null!;
+        public StayPhotoStore Store => Db.Provider.GetRequiredService<StayPhotoStore>();
+
+        public static async Task<Site> StartAsync()
+        {
+            var site = new Site();
+            site.Db = await TestDatabase.CreateAsync(new Dictionary<string, string?>(), s => s.AddSingleton<TimeProvider>(site.Time));
+            site.Camera = await FakeAxisHttpsCamera.StartAsync(site._certificate);
+            await using var scope = site.Db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            var camera = new Camera { Name = "Doca 1", Host = "127.0.0.1", RtspPort = 554, HttpsPort = site.Camera.Port, IgnoreCertificateValidation = true };
+            ctx.Cameras.Add(camera);
+            await ctx.SaveChangesAsync();
+            site.CameraId = camera.Id;
+            await scope.ServiceProvider.GetRequiredService<ICredentialStore>().SetAsync(camera.Id, FakeAxisHttpsCamera.UserName, FakeAxisHttpsCamera.Password);
+            var session = new CaptureSession { CameraId = camera.Id, Profile = "Operacional", DurationMode = CaptureDurationMode.Continuous, State = CaptureSessionState.Running, CreatedAtUtc = Noon };
+            ctx.CaptureSessions.Add(session);
+            await ctx.SaveChangesAsync();
+            site._session = session.Id;
+            site.Connect();
+            await scope.ServiceProvider.GetRequiredService<IDockMappingService>().CreateAsync(camera.Id, "1", "D01", Noon.AddDays(-1), null);
+            return site;
+        }
+
+        public void Connect() => Db.Provider.GetRequiredService<ICaptureMonitor>()
+            .Update(_session, s => s with { Connected = true, LastVerifiedAtUtc = Time.Now });
+
+        /// <summary>Publica a contagem da D01 agora (opcional) e avança o relógio, com o resumo por minuto da câmera.</summary>
+        public async Task DockAsync(TimeSpan advance, int? total = null)
+        {
+            await using var scope = Db.Scope();
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            MetadataEvent Event(DateTime at, int? count) => new()
+            {
+                RawMessage = new RawMessage { CameraId = CameraId, ReceivedAtUtc = at, Format = "xml", Payload = new byte[] { 1 }, PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed },
+                Kind = MetadataEventKind.Notification, CameraId = CameraId, CaptureSessionId = _session, ReceivedAtUtc = at, CameraTimeUtc = at, Topic = "t",
+                Operation = PropertyOperation.Changed, AnalyticsDevice = 1, ScenarioKey = "1", AnalyticsEventType = count is null ? "EventInterval" : "",
+                Items = count is null ? new() : new() { new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = $"{count}" } }
+            };
+            if (total is not null)
+                ctx.MetadataEvents.Add(Event(Time.Now, total));
+            for (var at = Time.Now; at <= Time.Now + advance; at = at.AddMinutes(1))
+                ctx.MetadataEvents.Add(Event(at, null));
+            await ctx.SaveChangesAsync();
+            Time.Now += advance;
+            Connect();
+        }
+
+        public async Task<T> UseAsync<T>(Func<IStayPhotoService, Task<T>> action)
+        {
+            await using var scope = Db.Scope();
+            return await action(scope.ServiceProvider.GetRequiredService<IStayPhotoService>());
+        }
+
+        public Task RunAsync() => UseAsync(async s => { await s.RunOnceAsync(); return true; });
+        public async Task<DockPhotoView> D01Async() => (await UseAsync(s => s.GetAsync())).Docks.Single(d => d.DockCode == "D01");
+        public Task<PhotoOverview> ConfigureAsync(bool enabled = true) => UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled)));
+
+        public async Task<List<StayPhotoSet>> SetsAsync()
+        {
+            await using var scope = Db.Scope();
+            return await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().StayPhotoSets.AsNoTracking().Include(s => s.Photos)
+                .OrderBy(s => s.StayStartUtc).ToListAsync();
+        }
+
+        /// <summary>Roda um ciclo a cada 10 s, como o worker, ao longo de <paramref name="span"/>.</summary>
+        public async Task RunForAsync(TimeSpan span, int? total = null)
+        {
+            var steps = (int)(span.TotalSeconds / 10);
+            for (var i = 0; i < steps; i++)
+            {
+                await DockAsync(TimeSpan.FromSeconds(10), i == 0 ? total : null);
+                await RunAsync();
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            await Db.DisposeAsync();
+            await Camera.DisposeAsync();
+            _certificate.Dispose();
+        }
+    }
+
+    [Fact]
+    public async Task Without_configuration_takes_no_photos()
+    {
+        await using var site = await Site.StartAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        Assert.Empty(site.Camera.SnapshotCalls);
+        Assert.Empty(await site.SetsAsync());
+        var d01 = await site.D01Async();
+        Assert.Equal((DockPhotoState.Disabled, true), (d01.State, d01.Occupied));
+    }
+
+    [Fact]
+    public async Task Keeps_entry_exit_and_the_photos_around_a_suspicious_gap()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        Assert.Equal(DockPhotoState.Idle, (await site.D01Async()).State);
+
+        var arrival = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(150), total: 1);           // foto a partir de 30 s, depois a cada 60 s
+        Assert.Equal(3, site.Camera.SnapshotCalls.Count);
+        var d01 = await site.D01Async();
+        Assert.Equal((DockPhotoState.Capturing, 3), (d01.State, d01.CurrentPhotos));
+        Assert.Equal("?resolution=1280x720&compression=30", site.Camera.SnapshotCalls[0]);
+
+        var gap = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(30), total: 0);           // 30 s vazia: abaixo da tolerância, mas suspeito
+        await site.RunForAsync(TimeSpan.FromSeconds(150), total: 1);
+        var leaving = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(90), total: 0);           // saída; a doca fica livre 60 s depois
+        await site.RunForAsync(TimeSpan.FromSeconds(30));                     // escolha das fotos
+        var taken = site.Camera.SnapshotCalls.Count;
+
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.NotNull(set.FinalizedAtUtc);
+        Assert.Equal((arrival, leaving), (set.StayStartUtc, set.StayEndUtc));
+        Assert.True(set.Suspect);
+        Assert.Contains("vaga vazia por 30 s", set.Reasons);
+        var kept = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
+        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Suspect, StayPhotoKind.Suspect, StayPhotoKind.Exit }, kept.Select(p => p.Kind));
+        Assert.True(kept[1].CapturedAtUtc <= gap && kept[2].CapturedAtUtc >= gap.AddSeconds(30));
+        Assert.True(kept[3].CapturedAtUtc <= leaving);                         // as fotos da tolerância, com a vaga vazia, saem
+        Assert.True(taken > kept.Count);
+
+        // Só os arquivos das fotos guardadas continuam na pasta.
+        var files = Directory.EnumerateFiles(site.Store.Root, "*.jpg", SearchOption.AllDirectories).Select(Path.GetFileName).OrderBy(f => f).ToList();
+        Assert.Equal(kept.Select(p => Path.GetFileName(p.FileName)).OrderBy(f => f), files);
+        Assert.NotNull(await site.UseAsync(s => s.PhotoFileAsync(kept[0].Id)));
+
+        var page = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery("d01", null, null, SuspectOnly: true)));
+        var item = Assert.Single(page.Items);
+        Assert.Equal((true, 4, "Entrada"), (item.Finalized, item.Photos.Count, item.Photos[0].Note));
+        Assert.Equal(DockPhotoState.Idle, (await site.D01Async()).State);
+    }
+
+    [Fact]
+    public async Task A_normal_stay_keeps_only_entry_and_exit()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(6), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(120), total: 0);
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.False(set.Suspect);
+        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Exit }, set.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => p.Kind));
+        Assert.Empty((await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, SuspectOnly: true)))).Items);
+    }
+
+    [Fact]
+    public async Task Camera_failure_is_reported_and_does_not_stop_the_stay()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        site.Camera.SnapshotFailure = 403;
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 1);
+        var d01 = await site.D01Async();
+        Assert.Equal(DockPhotoState.Failed, d01.State);
+        Assert.Contains("perfil Visualizador", d01.LastError);
+        await Assert.ThrowsAsync<StayPhotoException>(() => site.UseAsync(s => s.TestAsync("D01")));
+
+        site.Camera.SnapshotFailure = null;
+        site.Camera.SnapshotTextError = "Error: Invalid resolution";
+        await Assert.ThrowsAsync<StayPhotoException>(() => site.UseAsync(s => s.TestAsync("D01")));
+        site.Camera.SnapshotTextError = null;
+        Assert.Equal(0xFF, (await site.UseAsync(s => s.TestAsync("D01")))[0]);
+    }
+
+    [Fact]
+    public async Task Configuration_is_validated_and_removal_keeps_the_photos()
+    {
+        await using var site = await Site.StartAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.UpdateAsync("D99", new DockPhotoOptions(site.CameraId, true))));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => site.UseAsync(s => s.UpdateAsync("D01", new DockPhotoOptions(999, true))));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => site.UseAsync(s => s.TestAsync("D01")));
+
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 1);
+        await site.UseAsync(s => s.RemoveAsync("D01"));
+        Assert.Null((await site.D01Async()).Options);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.NotNull(set.FinalizedAtUtc);                                     // encerrada e com as fotos escolhidas
+        Assert.NotEmpty(set.Photos);
+    }
+
+    [Fact]
+    public async Task Photos_older_than_the_retention_are_deleted()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(120), total: 0);
+        Assert.Single(await site.SetsAsync());
+
+        site.Time.Now += TimeSpan.FromDays(31);
+        await site.RunAsync();
+        Assert.Empty(await site.SetsAsync());
+        Assert.Empty(Directory.EnumerateFiles(site.Store.Root, "*.jpg", SearchOption.AllDirectories));
+    }
+}
