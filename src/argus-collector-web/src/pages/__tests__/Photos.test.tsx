@@ -4,90 +4,115 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import Photos from "@/pages/Photos";
 import { collectorApi } from "@/lib/collectorApi";
-import type { PhotoOverview, StayPhotoPage } from "@/lib/types";
+import type { PhotoOverview, StayPhotoPage, StayPhotoSetView } from "@/lib/types";
 
 vi.mock("@/lib/collectorApi", () => ({
   collectorApi: {
-    photos: vi.fn(), updatePhotos: vi.fn(), removePhotos: vi.fn(), testPhoto: vi.fn(), stayPhotos: vi.fn(),
+    photos: vi.fn(), updatePhotos: vi.fn(), removePhotos: vi.fn(), testPhoto: vi.fn(), stayPhotos: vi.fn(), decideStay: vi.fn(),
     photoUrl: (id: number) => `http://coletor/api/photos/${id}`,
   },
 }));
-vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
+vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn(), warning: vi.fn() } }));
 const api = vi.mocked(collectorApi);
 const wrapper = ({ children }: { children: ReactNode }) => (
   <QueryClientProvider client={new QueryClient({ defaultOptions: { queries: { retry: false } } })}>{children}</QueryClientProvider>
 );
 
 const overview: PhotoOverview = {
-  captureIntervalSeconds: 60, retentionDays: 30, storedPhotos: 6, storedBytes: 1_200_000,
+  captureIntervalSeconds: 60, retentionDays: 30, storedPhotos: 6, storedBytes: 1_200_000, similarityThreshold: 0.68,
+  defaultRegion: { x: 0.48, y: 0.19, width: 0.27, height: 0.73 },
   cameras: [{ cameraId: 1, name: "Doca 5", host: "172.16.0.222" }],
   docks: [
-    { dockCode: "D05", situation: "Amarelo", occupied: true, options: { cameraId: 1, enabled: true }, cameraName: "Doca 5", state: "Capturing",
+    { dockCode: "D05", situation: "Amarelo", occupied: true, cameraName: "Doca 5", state: "Capturing",
+      options: { cameraId: 1, enabled: true, region: null, autoJoin: false, autoJoinThreshold: 0.85 },
       currentStayStartUtc: "2026-12-21T12:30:00Z", currentPhotos: 4, lastCaptureUtc: "2026-12-21T12:33:00Z", lastError: null, nextAttemptUtc: null },
     { dockCode: "D06", situation: "Livre", occupied: false, options: null, cameraName: null, state: "Disabled",
       currentStayStartUtc: null, currentPhotos: 0, lastCaptureUtc: null, lastError: null, nextAttemptUtc: null },
   ],
 };
 
-const stays: StayPhotoPage = {
-  total: 1, page: 1, pageSize: 10,
-  items: [{
-    id: 7, dockCode: "D05", stayStartUtc: "2026-12-21T10:45:35Z", stayEndUtc: "2026-12-21T12:47:29Z", durationSeconds: 7313, level: "Roxo",
-    suspect: true, reasons: ["09:30:10 · vaga vazia por 59 s, 3 quedas"], finalized: true,
-    photos: [
-      { id: 1, kind: "Entry", capturedAtUtc: "2026-12-21T10:46:05Z", note: "Entrada", bytes: 200000 },
-      { id: 2, kind: "Suspect", capturedAtUtc: "2026-12-21T12:30:00Z", note: "Antes: 09:30:10 · vaga vazia por 59 s, 3 quedas", bytes: 200000 },
-      { id: 3, kind: "Suspect", capturedAtUtc: "2026-12-21T12:32:00Z", note: "Depois: 09:30:10 · vaga vazia por 59 s, 3 quedas", bytes: 200000 },
-      { id: 4, kind: "Exit", capturedAtUtc: "2026-12-21T12:47:00Z", note: "Saída", bytes: 200000 },
-    ],
-  }],
+const base: Omit<StayPhotoSetView, "id" | "stayStartUtc"> = {
+  dockCode: "D05", stayEndUtc: "2026-12-22T08:42:50Z", durationSeconds: 2072, level: "Amarelo", suspect: false, reasons: [], finalized: true,
+  photos: [
+    { id: 21, kind: "Entry", capturedAtUtc: "2026-12-22T08:09:00Z", note: "Entrada", bytes: 200000 },
+    { id: 22, kind: "Exit", capturedAtUtc: "2026-12-22T08:42:12Z", note: "Saída", bytes: 200000 },
+  ],
+  sameTruckScore: null, sameTruckPhotoId: null, previousEndUtc: null, alreadySinceUtc: null, alreadyScore: null, alreadyPhotoId: null,
+  decision: "None", decisionAutomatic: false, decidedAtUtc: null, decisionPending: false, decisionError: null, canJoin: true,
 };
+const same: StayPhotoSetView = { ...base, id: 20, stayStartUtc: "2026-12-22T08:08:21Z", sameTruckScore: 0.83, sameTruckPhotoId: 19, previousEndUtc: "2026-12-22T08:00:45Z" };
+const already: StayPhotoSetView = { ...base, id: 12, stayStartUtc: "2026-12-22T06:23:36Z", alreadySinceUtc: "2026-12-22T06:04:41Z", alreadyScore: 0.95, alreadyPhotoId: 9 };
+const plain: StayPhotoSetView = { ...base, id: 30, stayStartUtc: "2026-12-22T09:00:33Z" };
+const joined: StayPhotoSetView = { ...same, decision: "Joined", decisionPending: true, decisionError: "Sem conexão com o Supabase." };
+const page = (items: StayPhotoSetView[]): StayPhotoPage => ({ total: items.length, page: 1, pageSize: 10, items });
 
 beforeEach(() => {
   vi.clearAllMocks();
-  // O jsdom não tem os endereços locais de arquivos (blob:).
   URL.revokeObjectURL = vi.fn();
   api.photos.mockResolvedValue(overview);
   api.updatePhotos.mockResolvedValue(overview);
-  api.stayPhotos.mockResolvedValue(stays);
+  api.stayPhotos.mockResolvedValue(page([same, already, plain]));
+  api.decideStay.mockResolvedValue({ ...same, decision: "Joined" });
 });
 
+const card = async (text: RegExp) => (await screen.findByText(text)).closest("div.rounded-lg") as HTMLElement;
+
 describe("Fotos", () => {
-  it("mostra a situação das fotos de cada doca", async () => {
+  it("mostra a situação, a região e a junção de cada doca", async () => {
     render(<Photos />, { wrapper });
     const d05 = (await screen.findAllByText("D05")).map((e) => e.closest("tr")).find(Boolean) as HTMLElement;
     expect(within(d05).getByText("tirando fotos")).toBeInTheDocument();
-    expect(within(d05).getByText(/4 foto\(s\)/)).toBeInTheDocument();
+    expect(within(d05).getByText(/região padrão · junção manual/)).toBeInTheDocument();
     const d06 = screen.getByText("D06").closest("tr") as HTMLElement;
-    expect(within(d06).getByText("não configurado")).toBeInTheDocument();
     expect(within(d06).queryByRole("button", { name: /Testar/ })).not.toBeInTheDocument();
-    expect(screen.getByText(/uma foto a cada 60 s/)).toBeInTheDocument();
+    expect(api.stayPhotos).toHaveBeenLastCalledWith({ dock: undefined, filter: "marked", page: 1, pageSize: 10 });
   });
 
-  it("lista a permanência com possível troca e as fotos de antes e depois", async () => {
+  it("mostra o mesmo caminhão lado a lado e junta os tempos", async () => {
     render(<Photos />, { wrapper });
-    expect(await screen.findByText("Possível troca")).toBeInTheDocument();
-    expect(screen.getByText("09:30:10 · vaga vazia por 59 s, 3 quedas")).toBeInTheDocument();
-    const images = screen.getAllByRole("img");
-    expect(images.map((i) => i.getAttribute("src"))).toEqual([1, 2, 3, 4].map((id) => `http://coletor/api/photos/${id}`));
-    fireEvent.click(screen.getByRole("button", { name: /Abrir foto: Saída/ }));
-    expect(await screen.findByRole("dialog")).toBeInTheDocument();
+    const item = await card(/Provável mesmo caminhão · 0,83/);
+    const images = within(item).getAllByRole("img").map((i) => i.getAttribute("src"));
+    expect(images.slice(0, 2)).toEqual(["http://coletor/api/photos/19", "http://coletor/api/photos/21"]);
+    fireEvent.click(within(item).getByRole("button", { name: "Juntar os tempos" }));
+    await waitFor(() => expect(api.decideStay).toHaveBeenCalledWith({ setId: 20, action: "Join" }, expect.anything()));
   });
 
-  it("filtra só as permanências com possível troca", async () => {
+  it("ajusta a entrada quando o caminhão já estava na doca", async () => {
     render(<Photos />, { wrapper });
-    await screen.findByText("Possível troca");
-    fireEvent.click(screen.getByLabelText("Só possível troca de caminhão"));
-    await waitFor(() => expect(api.stayPhotos).toHaveBeenLastCalledWith({ dock: undefined, suspectOnly: true, page: 1, pageSize: 10 }));
+    const item = await card(/Já estava na doca às/);
+    fireEvent.click(within(item).getByRole("button", { name: /Ajustar a entrada para/ }));
+    await waitFor(() => expect(api.decideStay.mock.calls[0][0]).toEqual({ setId: 12, action: "AdjustStart" }));
   });
 
-  it("configura uma doca com a câmera", async () => {
+  it("pede confirmação para juntar sem marcação", async () => {
     render(<Photos />, { wrapper });
-    fireEvent.click(await screen.findByRole("button", { name: "Configurar a doca D06" }));
+    const buttons = await screen.findAllByRole("button", { name: /Juntar com a anterior/ });
+    fireEvent.click(buttons[buttons.length - 1]);                                   // a permanência sem marcação (id 30)
     const dialog = await screen.findByRole("dialog");
+    expect(within(dialog).getByText(/não indicou o mesmo caminhão/)).toBeInTheDocument();
+    fireEvent.click(within(dialog).getByRole("button", { name: "Juntar" }));
+    await waitFor(() => expect(api.decideStay.mock.calls[0][0]).toEqual({ setId: 30, action: "Join" }));
+  });
+
+  it("mostra a decisão pendente e permite desfazer", async () => {
+    api.stayPhotos.mockResolvedValue(page([joined]));
+    render(<Photos />, { wrapper });
+    expect(await screen.findByText("Tempos juntados com a permanência anterior")).toBeInTheDocument();
+    expect(screen.getByText("aguardando envio ao Supabase")).toBeInTheDocument();
+    expect(screen.getByText("Sem conexão com o Supabase.")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /Desfazer/ }));
+    await waitFor(() => expect(api.decideStay.mock.calls[0][0]).toEqual({ setId: 20, action: "Undo" }));
+  });
+
+  it("configura a câmera, a região padrão e a junção automática", async () => {
+    render(<Photos />, { wrapper });
+    fireEvent.click(await screen.findByRole("button", { name: "Configurar a doca D05" }));
+    const dialog = await screen.findByRole("dialog");
+    fireEvent.click(within(dialog).getByLabelText(/Juntar os tempos automaticamente/));
+    fireEvent.change(within(dialog).getByLabelText("a partir da nota"), { target: { value: "0.9" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api.updatePhotos).toHaveBeenCalled());
-    expect(api.updatePhotos.mock.calls[0][0]).toEqual({ dockCode: "D06", cameraId: 1, enabled: true });
+    expect(api.updatePhotos.mock.calls[0][0]).toEqual({ dockCode: "D05", cameraId: 1, enabled: true, region: null, autoJoin: true, autoJoinThreshold: 0.9 });
   });
 
   it("mostra a foto de teste", async () => {

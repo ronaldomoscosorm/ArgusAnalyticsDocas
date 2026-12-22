@@ -67,6 +67,9 @@ public sealed class StayPhotoRuntime : IDisposable
 
     internal DateTime? LastCleanupUtc { get; set; }
 
+    /// <summary>Último envio de decisões ao Supabase; sem conexão, tenta de novo no máximo a cada minuto.</summary>
+    internal DateTime? LastSyncAttemptUtc { get; set; }
+
     internal sealed class Tracking
     {
         public int Failures { get; set; }

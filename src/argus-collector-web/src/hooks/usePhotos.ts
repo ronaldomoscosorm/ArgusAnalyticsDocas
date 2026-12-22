@@ -33,5 +33,14 @@ export const usePhotoActions = () => {
       onError,
     }),
     test: useMutation({ mutationFn: collectorApi.testPhoto, onError }),
+    decide: useMutation({
+      mutationFn: collectorApi.decideStay,
+      onSuccess: (r) => {
+        qc.invalidateQueries({ queryKey: ["photos", "stays"] });
+        if (r.decisionPending) toast.warning(r.decisionError ?? "Decisão guardada; será enviada ao Supabase quando houver conexão.");
+        else toast.success(r.decision === "None" ? "Decisão desfeita." : "Decisão aplicada. O painel já mostra o novo tempo.");
+      },
+      onError,
+    }),
   };
 };

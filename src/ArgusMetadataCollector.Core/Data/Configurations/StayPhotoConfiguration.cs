@@ -21,6 +21,9 @@ public class StayPhotoSetConfiguration : IEntityTypeConfiguration<StayPhotoSet>
         builder.Property(x => x.DockCode).HasMaxLength(50).IsRequired();
         builder.Property(x => x.Level).HasMaxLength(30);
         builder.Property(x => x.Reasons).HasMaxLength(2000);
+        builder.Property(x => x.Decision).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.DecisionError).HasMaxLength(500);
+        builder.HasIndex(x => x.DecisionPending);
         // A câmera pode ser removida depois: as fotos continuam até o prazo de guarda.
         builder.HasIndex(x => new { x.DockCode, x.StayStartUtc });
         builder.HasIndex(x => x.FinalizedAtUtc);

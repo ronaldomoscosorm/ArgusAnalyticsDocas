@@ -448,6 +448,12 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AutoJoin")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double>("AutoJoinThreshold")
+                        .HasColumnType("REAL");
+
                     b.Property<int>("CameraId")
                         .HasColumnType("INTEGER");
 
@@ -458,6 +464,18 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
 
                     b.Property<bool>("Enabled")
                         .HasColumnType("INTEGER");
+
+                    b.Property<double?>("RegionHeight")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("RegionWidth")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("RegionX")
+                        .HasColumnType("REAL");
+
+                    b.Property<double?>("RegionY")
+                        .HasColumnType("REAL");
 
                     b.Property<DateTime>("UpdatedAtUtc")
                         .HasColumnType("TEXT");
@@ -1160,11 +1178,38 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<long?>("AlreadyPhotoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("AlreadyScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("AlreadySinceUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<int>("CameraId")
                         .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("ClosedAtUtc")
                         .HasColumnType("TEXT");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Decision")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DecisionAutomatic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DecisionError")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("DecisionPending")
+                        .HasColumnType("INTEGER");
 
                     b.Property<string>("DockCode")
                         .IsRequired()
@@ -1184,9 +1229,21 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .HasMaxLength(30)
                         .HasColumnType("TEXT");
 
+                    b.Property<DateTime?>("PreviousEndUtc")
+                        .HasColumnType("TEXT");
+
                     b.Property<string>("Reasons")
                         .HasMaxLength(2000)
                         .HasColumnType("TEXT");
+
+                    b.Property<double?>("SameTruckScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<int?>("SameTruckSetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<int?>("StayCameraId")
+                        .HasColumnType("INTEGER");
 
                     b.Property<DateTime?>("StayEndUtc")
                         .HasColumnType("TEXT");
@@ -1198,6 +1255,8 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .HasColumnType("INTEGER");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("DecisionPending");
 
                     b.HasIndex("FinalizedAtUtc");
 
