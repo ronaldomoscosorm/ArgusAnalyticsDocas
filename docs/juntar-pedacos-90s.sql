@@ -7,10 +7,12 @@
 -- Desfazer: juntar-pedacos-90s-desfazer.sql
 
 alter table org.stay_rules add column if not exists fragment_gap_seconds integer not null default 90;
+-- As permissões de stay_rules são por coluna: sem esta, o painel (anon) não lê a view.
+grant select (fragment_gap_seconds) on org.stay_rules to anon, authenticated;
 
 -- Junta pedaços: vazio até merge_gap_seconds (60 s) sempre junta; vazio até fragment_gap_seconds (90 s) junta quando o grupo
 -- ANTERIOR é um pedaço (menos que min_truck_seconds). Assim, duas permanências longas separadas por 60-90 s continuam separadas.
-create or replace view org.v_stays_merged as
+create or replace view org.v_stays_merged with (security_invoker = true) as
 with base as (
   select s.collector_id, s.camera_id, s.dock_code, s.start_utc, s.end_utc, s.duration_seconds, s.level, s.end_status, s.start_uncertain,
          s.drops_merged, s.longest_drop_seconds, s.gap_tolerance_seconds, s.minimum_duration_seconds, s.updated_at_utc,

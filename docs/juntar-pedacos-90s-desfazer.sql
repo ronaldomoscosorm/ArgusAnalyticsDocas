@@ -1,5 +1,5 @@
 -- Desfaz juntar-pedacos-90s.sql: volta org.v_stays_merged à definição de 22/12/2026, antes da regra dos pedaços.
-create or replace view org.v_stays_merged as
+create or replace view org.v_stays_merged with (security_invoker = true) as
  WITH base AS (
          SELECT s.collector_id, s.camera_id, s.dock_code, s.start_utc, s.end_utc, s.duration_seconds, s.level, s.end_status,
             s.start_uncertain, s.drops_merged, s.longest_drop_seconds, s.gap_tolerance_seconds, s.minimum_duration_seconds, s.updated_at_utc,
