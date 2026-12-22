@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.28** (22/12/2026, ramo `claude/comparacao-fotos`). A 1.0.27 está na `main` (tag `v1.0.27`) e instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.28** (22/12/2026, na `main`, tag `v1.0.28`). A 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -270,7 +270,19 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 16/12/2026)
+## Pendências (atualizado em 22/12/2026)
+
+**Coletor 1.0.28 (fotos e decisões)**
+- Instalar a 1.0.28 no coletor de teste (pacote de atualização em `publish/`, traz `SkiaSharp.dll` e `libSkiaSharp.dll`).
+- Na tela Fotos, desenhar a região da D05 e deixar a junção automática desligada.
+- Usar **Juntar os tempos** uma vez e conferir no painel: o envio das decisões a `argus.stay_decisions` **não foi testado** em uso real.
+- Acompanhar as marcações por 2 semanas e conferir o limite 0,68 (falta calibrar com fotos da tarde).
+- Casos de 22/12 ainda sem correção no Supabase: D05 00:35-01:37 + 01:47-02:52 (mesmo DAF) e 03:04-03:42 (Axor, entrada registrada às 03:23).
+  Podem ser corrigidos pela tela Fotos da 1.0.28 (as fotos são de 21-22/12, antes da comparação) ou por `org.join_stay` no SQL Editor.
+- Relatório semanal de 15 a 21/12 foi gerado antes da regra dos pedaços (22/12 06:00): regerar se for usado.
+- Chamado aberto na Axis sobre a perda da detecção (empilhadeiras na frente do caminhão; caso de 7 min 36 s sem detecção em 22/12 04:38-05:42).
+- Depois de `permanencias-suspeitas.sql`, rodar de novo `juntar-pedacos-90s.sql`, `uniao-manual.sql` e `decisoes-permanencias.sql`, nessa ordem.
+
 
 **Coletor 1.0.21 / 1.0.22**
 1. Atualizar o DESKTOP-MB82VKE para a 1.0.21, marcar o D4200 como **Sinalizador** (botão "Tornar sinalizador") e medir
