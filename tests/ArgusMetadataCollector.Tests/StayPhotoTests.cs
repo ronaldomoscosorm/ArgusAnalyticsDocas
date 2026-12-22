@@ -437,6 +437,36 @@ public class StayPhotoTests
         Assert.Equal(2, (await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, false, Filter: "all")))).Total);
     }
 
+    /// <summary>
+    /// Presença curta de antes da saída do caminhão anterior não marca "já estava": era o anterior. Caso real da D05 em 22/12/2026:
+    /// relances às 13:49 e 13:51, permanência até 13:57 e outro caminhão às 14:07, parecido com o dos relances.
+    /// </summary>
+    [Fact]
+    public async Task A_glance_before_the_previous_truck_left_does_not_mark_already_present()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);           // relance, antes da permanência seguinte
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);            // caminhão branco
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 0);
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);            // outro caminhão, parecido com o do relance
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+
+        var sets = await site.SetsAsync();
+        Assert.Equal(3, sets.Count);
+        Assert.Null(sets[0].Level);
+        Assert.Null(sets[1].AlreadySinceUtc);                                    // relance rosa × caminhão branco: diferentes
+        Assert.NotNull(sets[1].Level);
+        var last = sets[2];
+        Assert.Null(last.AlreadySinceUtc);                                       // o relance é de antes da saída do branco
+        Assert.Null(last.SameTruckScore);                                        // branco × rosa: outro caminhão
+    }
+
     /// <summary>Contra um Postgres real (ARGUS_TEST_PG): a decisão vai para argus.stay_decisions e desfazer a desativa.</summary>
     [Fact]
     public async Task Decisions_reach_the_supabase_table_in_postgres()

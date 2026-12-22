@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.28** (22/12/2026, na `main`, tag `v1.0.28`). A 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.29** (22/12/2026, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -34,6 +34,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.26: tela **Gravação**: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar.
     1.0.27: tela **Fotos**: fotos de conferência das permanências (entrada, saída e momentos suspeitos de troca de caminhão).
     1.0.28: comparação das fotos (provável mesmo caminhão, caminhão já estava na doca) e decisão do administrador de juntar os tempos.
+    1.0.29: "já estava na doca" só considera presenças curtas depois da saída do caminhão anterior.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -148,6 +149,11 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   coletor e o tempo real (sinalizador, overlay) não mudam. A tela do Collector abre sem login: qualquer pessoa com acesso pode decidir.
 - Testes: `StayPhotoTests` (16; o de Postgres real só roda com `ARGUS_TEST_PG`), `Photos.test.tsx` (7). **Não testado no coletor real.**
 - Pacote: a atualização traz `SkiaSharp.dll` e `libSkiaSharp.dll` (nativa); o `libSkiaSharp.pdb` (96 MB) fica fora dos pacotes.
+- **Medição com as 139 fotos de 22/12** (simulação do algoritmo, verdade conferida nas fotos e pelo usuário na tarde): 26 de 29 comparações
+  certas, nenhum erro sem marcação. "Mesmo caminhão": 17 de 18 (falsa: Volvo 15:36 × Mercedes, 0,68). Junção automática a 0,85: 10 de 10 certas.
+  "Já estava": 9 de 11; as 2 falsas (Mercedes 14:07 × relances do Scania às 13:49 e 13:51, 0,72 e 0,74) eram presenças **antes da saída** do
+  caminhão anterior (13:57). **1.0.29** corrige: só valem presenças curtas depois do fim da última permanência (teste
+  `A_glance_before_the_previous_truck_left_does_not_mark_already_present`). Faixa de dúvida: 0,66 a 0,77 (mesmo caminhão desde 0,71, diferentes até 0,74).
 
 ## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
 
@@ -277,8 +283,15 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - Na tela Fotos, desenhar a região da D05 e deixar a junção automática desligada.
 - Usar **Juntar os tempos** uma vez e conferir no painel: o envio das decisões a `argus.stay_decisions` **não foi testado** em uso real.
 - Acompanhar as marcações por 2 semanas e conferir o limite 0,68 (falta calibrar com fotos da tarde).
-- Casos de 22/12 ainda sem correção no Supabase: D05 00:35-01:37 + 01:47-02:52 (mesmo DAF) e 03:04-03:42 (Axor, entrada registrada às 03:23).
-  Podem ser corrigidos pela tela Fotos da 1.0.28 (as fotos são de 21-22/12, antes da comparação) ou por `org.join_stay` no SQL Editor.
+- Correções de 22/12 já aplicadas no Supabase (confirmadas pelo usuário nas fotos): Scania 12:47:25-13:57:19 (6 pedaços unidos e entrada
+  ajustada em `argus.stay_decisions`, kind `start`), Mercedes 14:07:47-15:31:58, Volvo 15:36:13-17:04:00 (o que também separou o Scania vermelho de 17:05:22).
+- Ainda sem correção, aguardando conferência do usuário: D05 00:35-01:37 + 01:47-02:52 (mesmo DAF? 9 min 46 s sem fotos no meio) e Axor
+  (entrada 03:04:41 em vez de 03:23:36).
+- **Regra dos 90 s erra em troca rápida:** em 22/12 juntou o fim do Volvo (pedaços de 4,7 e 6,8 min) com o Scania vermelho que entrou 82 s
+  depois. E "Manter separadas" da 1.0.28 **não desfaz** essa regra: não existe decisão de separar em `argus.stay_decisions`. Falta criar
+  (kind `split` na view e no Collector).
+- O upgrade de firmware da câmera (22/12, ~11:48) reduziu as quedas curtas (107 → 48 por hora de caminhão, 5,5 h medidas), mas as perdas
+  longas continuam: 5 a 7 min sem detecção com o caminhão parado (13:21 e 13:46), sem queda de comunicação. Medir de novo com 24 h ou mais.
 - Relatório semanal de 15 a 21/12 foi gerado antes da regra dos pedaços (22/12 06:00): regerar se for usado.
 - Chamado aberto na Axis sobre a perda da detecção (empilhadeiras na frente do caminhão; caso de 7 min 36 s sem detecção em 22/12 04:38-05:42).
 - Depois de `permanencias-suspeitas.sql`, rodar de novo `juntar-pedacos-90s.sql`, `uniao-manual.sql` e `decisoes-permanencias.sql`, nessa ordem.

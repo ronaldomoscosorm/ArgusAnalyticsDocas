@@ -615,7 +615,7 @@ public class StayPhotoService : IStayPhotoService
 
     /// <summary>
     /// Marca "provável mesmo caminhão" (a anterior terminou há pouco e a última foto dela é parecida com a primeira desta) e
-    /// "caminhão já estava na doca" (uma presença curta, minutos antes, tem foto parecida). Com a junção automática ligada e nota alta, junta.
+    /// "caminhão já estava na doca" (uma presença curta, minutos antes e depois da saída do caminhão anterior, tem foto parecida). Com a junção automática ligada e nota alta, junta.
     /// </summary>
     private async Task MarkAsync(StayPhotoSet set, CancellationToken cancellationToken)
     {
@@ -638,10 +638,19 @@ public class StayPhotoService : IStayPhotoService
             set.PreviousEndUtc = previous.StayEndUtc;
         }
 
+        // Só valem as presenças curtas depois da saída do caminhão anterior: uma presença de antes dessa saída é do caminhão
+        // anterior (ex.: D05 em 22/12/2026, relances do Scania às 13:49 e 13:51, antes da saída às 13:57, marcavam o Mercedes de 14:07).
         var lookback = TimeSpan.FromMinutes(Math.Max(1, _settings.AlreadyPresentWindowMinutes));
+        var from = start - lookback;
+        var lastEnd = await _db.StayPhotoSets.AsNoTracking()
+            .Where(s => s.Id != set.Id && s.DockCode == set.DockCode && s.FinalizedAtUtc != null && s.Level != null
+                        && s.StayEndUtc != null && s.StayEndUtc <= start && s.StayEndUtc > from)
+            .MaxAsync(s => s.StayEndUtc, cancellationToken);
+        if (lastEnd is { } end)
+            from = end;
         var shortOnes = await _db.StayPhotoSets.AsNoTracking().Include(s => s.Photos)
             .Where(s => s.Id != set.Id && s.DockCode == set.DockCode && s.FinalizedAtUtc != null && s.Level == null
-                        && s.StayStartUtc < start && s.StayStartUtc >= start - lookback)
+                        && s.StayStartUtc < start && s.StayStartUtc >= from)
             .OrderBy(s => s.StayStartUtc).ToListAsync(cancellationToken);
         foreach (var candidate in shortOnes)
         {
