@@ -1,4 +1,7 @@
 using System.Net;
+using Npgsql;
+using RMTecnologia.ArgusMetadataCollector.Core.Replication;
+using SkiaSharp;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using RMTecnologia.ArgusMetadataCollector.Core.Capture;
@@ -167,7 +170,8 @@ public class StayPhotoTests
 
         public Task RunAsync() => UseAsync(async s => { await s.RunOnceAsync(); return true; });
         public async Task<DockPhotoView> D01Async() => (await UseAsync(s => s.GetAsync())).Docks.Single(d => d.DockCode == "D01");
-        public Task<PhotoOverview> ConfigureAsync(bool enabled = true) => UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled)));
+        public Task<PhotoOverview> ConfigureAsync(bool enabled = true, bool autoJoin = false) =>
+            UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled, null, autoJoin, 0.85)));
 
         public async Task<List<StayPhotoSet>> SetsAsync()
         {
@@ -223,6 +227,7 @@ public class StayPhotoTests
 
         var gap = site.Time.Now;
         await site.RunForAsync(TimeSpan.FromSeconds(30), total: 0);           // 30 s vazia: abaixo da tolerância, mas suspeito
+        site.Camera.SnapshotTruckColor = new SkiaSharp.SKColor(200, 30, 140);  // e a foto mostra outro caminhão
         await site.RunForAsync(TimeSpan.FromSeconds(150), total: 1);
         var leaving = site.Time.Now;
         await site.RunForAsync(TimeSpan.FromSeconds(90), total: 0);           // saída; a doca fica livre 60 s depois
@@ -314,5 +319,156 @@ public class StayPhotoTests
         await site.RunAsync();
         Assert.Empty(await site.SetsAsync());
         Assert.Empty(Directory.EnumerateFiles(site.Store.Root, "*.jpg", SearchOption.AllDirectories));
+    }
+
+    // ---------- Comparação das fotos e decisões (1.0.28) ----------
+
+    private static readonly SKColor White = new(240, 240, 240);
+    private static readonly SKColor Pink = new(200, 30, 140);
+
+    [Fact]
+    public void Similarity_is_high_for_the_same_truck_and_low_for_another()
+    {
+        var white = FakeAxisHttpsCamera.Snapshot(White);
+        var whiteAgain = FakeAxisHttpsCamera.Snapshot(new SKColor(235, 236, 238));
+        var pink = FakeAxisHttpsCamera.Snapshot(Pink);
+        Assert.True(StayPhotoSimilarity.Score(white, whiteAgain, PhotoRegion.Default) >= 0.9);
+        Assert.True(StayPhotoSimilarity.Score(white, pink, PhotoRegion.Default) < 0.68);
+        Assert.Null(StayPhotoSimilarity.Score(new byte[] { 1, 2, 3 }, white, PhotoRegion.Default));
+        var clamped = new PhotoRegion(0.9, 0.5, 0.5, 0.9).Clamp();               // não passa da borda da foto
+        Assert.Equal((0.9, 0.5, 0.1, 0.5), (clamped.X, clamped.Y, Math.Round(clamped.Width, 6), Math.Round(clamped.Height, 6)));
+        Assert.Null(PhotoRegion.From(0.1, 0.1, null, 0.5));
+    }
+
+    /// <summary>Caminhão de 3 min, vaga vazia por 3 min (passa da tolerância) e caminhão de 3 min da cor <paramref name="second"/>.</summary>
+    private static async Task TwoStaysAsync(Site site, SKColor second)
+    {
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 0);
+        site.Camera.SnapshotTruckColor = second;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+    }
+
+    [Fact]
+    public async Task Marks_the_same_truck_and_the_administrator_decides()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await TwoStaysAsync(site, White);
+
+        var sets = await site.SetsAsync();
+        Assert.Equal(2, sets.Count);
+        var (first, second) = (sets[0], sets[1]);
+        Assert.Null(first.SameTruckScore);
+        Assert.Equal(first.Id, second.SameTruckSetId);
+        Assert.True(second.SameTruckScore >= 0.68);
+        Assert.Equal(first.StayEndUtc, second.PreviousEndUtc);
+        Assert.Equal((StayDecision.None, false), (second.Decision, second.DecisionPending));
+
+        var marked = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, false, Filter: "same")));
+        var item = Assert.Single(marked.Items);
+        Assert.True(item.CanJoin);
+        Assert.Equal(first.Photos.OrderBy(p => p.CapturedAtUtc).Last().Id, item.SameTruckPhotoId);
+
+        // Sem a conexão com o Supabase, a decisão fica guardada e pendente.
+        var joined = await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.Join));
+        Assert.Equal((StayDecision.Joined, false, true), (joined.Decision, joined.DecisionAutomatic, joined.DecisionPending));
+        Assert.Contains("Configure a conexão com o Supabase", joined.DecisionError);
+        var kept = await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.KeepSeparate));
+        Assert.Equal(StayDecision.KeptSeparate, kept.Decision);
+        Assert.Equal(StayDecision.None, (await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.Undo))).Decision);
+
+        await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.AdjustStart)));
+        await Assert.ThrowsAsync<KeyNotFoundException>(() => site.UseAsync(s => s.DecideAsync(999, StayDecisionAction.Join)));
+        // A primeira também pode ser juntada à mão, mas não há permanência antes dela.
+        await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.DecideAsync(first.Id, StayDecisionAction.Join)));
+    }
+
+    [Fact]
+    public async Task Another_truck_is_not_marked_and_auto_join_needs_the_option()
+    {
+        await using (var site = await Site.StartAsync())
+        {
+            await site.ConfigureAsync(autoJoin: true);
+            await TwoStaysAsync(site, Pink);
+            var second = (await site.SetsAsync())[1];
+            Assert.Null(second.SameTruckScore);
+            Assert.Equal(StayDecision.None, second.Decision);
+        }
+        await using (var site = await Site.StartAsync())
+        {
+            await site.ConfigureAsync(autoJoin: true);
+            await TwoStaysAsync(site, White);
+            var second = (await site.SetsAsync())[1];
+            Assert.Equal((StayDecision.Joined, true, true), (second.Decision, second.DecisionAutomatic, second.DecisionPending));
+            var overview = await site.UseAsync(s => s.GetAsync());
+            Assert.Equal((true, 0.85), (overview.Docks.Single(d => d.DockCode == "D01").Options!.AutoJoin, overview.Docks.Single(d => d.DockCode == "D01").Options!.AutoJoinThreshold));
+        }
+    }
+
+    [Fact]
+    public async Task Marks_when_the_truck_was_already_at_the_dock()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        var seen = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);           // relance de 40 s: não vira permanência
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+
+        var sets = await site.SetsAsync();
+        Assert.Equal(2, sets.Count);
+        Assert.Null(sets[0].Level);                                              // a presença curta guarda a foto, sem permanência
+        var stay = sets[1];
+        Assert.Equal(seen, stay.AlreadySinceUtc);
+        Assert.Equal(sets[0].Photos.OrderBy(p => p.CapturedAtUtc).First().Id, stay.AlreadyPhotoId);
+        Assert.Null(stay.SameTruckScore);                                        // a anterior não é permanência
+
+        await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.DecideAsync(sets[0].Id, StayDecisionAction.Join)));
+        var adjusted = await site.UseAsync(s => s.DecideAsync(stay.Id, StayDecisionAction.AdjustStart));
+        Assert.Equal(StayDecision.StartAdjusted, adjusted.Decision);
+        var page = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, false, Filter: "already")));
+        Assert.Equal(stay.Id, Assert.Single(page.Items).Id);
+        Assert.Equal(2, (await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, false, Filter: "all")))).Total);
+    }
+
+    /// <summary>Contra um Postgres real (ARGUS_TEST_PG): a decisão vai para argus.stay_decisions e desfazer a desativa.</summary>
+    [Fact]
+    public async Task Decisions_reach_the_supabase_table_in_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using (var conn = new NpgsqlConnection(cs))
+        {
+            await conn.OpenAsync();
+            await new NpgsqlCommand("drop schema if exists argus cascade", conn).ExecuteNonQueryAsync();
+        }
+        await using var site = await Site.StartAsync();
+        await site.UseAsync(async _ =>
+        {
+            await using var scope = site.Db.Scope();
+            await scope.ServiceProvider.GetRequiredService<IReplicationService>().UpdateAsync(false, cs, null, false);
+            return true;
+        });
+        await site.ConfigureAsync();
+        await TwoStaysAsync(site, White);
+        var second = (await site.SetsAsync())[1];
+
+        var joined = await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.Join));
+        Assert.Equal((false, (string?)null), (joined.DecisionPending, joined.DecisionError));
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        async Task<string> Row() => (string)(await new NpgsqlCommand(
+            "select string_agg(kind || ':' || active::text || ':' || coalesce(previous_end_utc::text, '-'), ',') from argus.stay_decisions", check).ExecuteScalarAsync())!;
+        Assert.StartsWith("join:true:", await Row());
+
+        await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.Undo));
+        Assert.StartsWith("join:false:", await Row());
     }
 }

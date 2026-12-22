@@ -42,6 +42,15 @@ public class StayPhotoSettings
     /// <summary>Quedas na janela a partir das quais o trecho é suspeito (padrão 20).</summary>
     public int SuspectDropsPerWindow { get; set; } = 20;
 
+    /// <summary>Nota de semelhança (0 a 1) a partir da qual duas fotos mostram o mesmo caminhão (padrão 0,68; nas fotos da D05 de 21-22/12/2026: mesmo caminhão 0,71 a 0,99, diferentes ou doca vazia 0,28 a 0,65).</summary>
+    public double SimilarityThreshold { get; set; } = 0.68;
+
+    /// <summary>Intervalo máximo entre duas permanências para marcar "provável mesmo caminhão" (padrão 15 min).</summary>
+    public int SameTruckWindowMinutes { get; set; } = 15;
+
+    /// <summary>Quanto antes da entrada procurar fotos de presença curta para "caminhão já estava na doca" (padrão 30 min).</summary>
+    public int AlreadyPresentWindowMinutes { get; set; } = 30;
+
     /// <summary>Momentos suspeitos guardados por permanência, cada um com a foto de antes e a de depois (padrão 3).</summary>
     public int MaxSuspicions { get; set; } = 3;
 }

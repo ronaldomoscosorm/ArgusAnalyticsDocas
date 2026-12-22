@@ -425,7 +425,8 @@ export type RecordingOverview = {
 };
 
 /** Fotos de conferência das permanências. */
-export type DockPhotoOptions = { cameraId: number; enabled: boolean };
+export type PhotoRegion = { x: number; y: number; width: number; height: number };
+export type DockPhotoOptions = { cameraId: number; enabled: boolean; region: PhotoRegion | null; autoJoin: boolean; autoJoinThreshold: number };
 export type DockPhotoState = "Disabled" | "Idle" | "Capturing" | "Failed";
 export type DockPhotoView = {
   dockCode: string; situation: string; occupied: boolean; options: DockPhotoOptions | null; cameraName: string | null; state: DockPhotoState;
@@ -433,13 +434,19 @@ export type DockPhotoView = {
 };
 export type PhotoOverview = {
   docks: DockPhotoView[]; cameras: { cameraId: number; name: string; host: string }[]; captureIntervalSeconds: number; retentionDays: number;
-  storedPhotos: number; storedBytes: number;
+  storedPhotos: number; storedBytes: number; similarityThreshold: number; defaultRegion: PhotoRegion;
 };
 export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect";
 export type StayPhotoView = { id: number; kind: StayPhotoKind; capturedAtUtc: string; note: string | null; bytes: number };
+export type StayDecision = "None" | "Joined" | "KeptSeparate" | "StartAdjusted" | "KeptStart";
+export type StayDecisionAction = "Join" | "KeepSeparate" | "AdjustStart" | "KeepStart" | "Undo";
 export type StayPhotoSetView = {
   id: number; dockCode: string; stayStartUtc: string; stayEndUtc: string | null; durationSeconds: number | null; level: string | null;
   suspect: boolean; reasons: string[]; finalized: boolean; photos: StayPhotoView[];
+  sameTruckScore: number | null; sameTruckPhotoId: number | null; previousEndUtc: string | null;
+  alreadySinceUtc: string | null; alreadyScore: number | null; alreadyPhotoId: number | null;
+  decision: StayDecision; decisionAutomatic: boolean; decidedAtUtc: string | null; decisionPending: boolean; decisionError: string | null; canJoin: boolean;
 };
+export type StayPhotoFilter = "marked" | "suspect" | "same" | "already" | "decided" | "all";
 export type StayPhotoPage = { items: StayPhotoSetView[]; total: number; page: number; pageSize: number };
-export type StayPhotoFilters = { dock?: string; suspectOnly?: boolean; page?: number; pageSize?: number };
+export type StayPhotoFilters = { dock?: string; filter?: StayPhotoFilter; page?: number; pageSize?: number };

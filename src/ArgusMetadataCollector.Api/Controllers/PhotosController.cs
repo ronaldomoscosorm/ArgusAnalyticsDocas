@@ -46,7 +46,9 @@ tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `stor
     {
         _logger.LogInformation("PUT /api/photos/docks/{Dock} | câmera={CameraId} ligado={Enabled} | TraceId={TraceId}",
             dockCode, request.CameraId, request.Enabled, CurrentTraceId);
-        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled), cancellationToken),
+        var region = PhotoRegion.From(request.RegionX, request.RegionY, request.RegionWidth, request.RegionHeight);
+        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled, region, request.AutoJoin, request.AutoJoinThreshold),
+                cancellationToken),
             request.Enabled ? "Fotos da doca salvas." : "Fotos da doca desligadas."));
     }
 
@@ -89,8 +91,24 @@ tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `stor
     public async Task<IActionResult> ListAsync([FromQuery] StayPhotoFilterRequest filter, CancellationToken cancellationToken)
     {
         var page = await _photos.ListAsync(new StayPhotoQuery(filter.Dock, filter.From?.ToUniversalTime(), filter.To?.ToUniversalTime(), filter.SuspectOnly,
-            filter.Page, filter.PageSize), cancellationToken);
+            filter.Page, filter.PageSize, filter.Filter), cancellationToken);
         return Ok(Success(page, $"{page.Total} permanência(s) com fotos.", page.Total));
+    }
+
+    [HttpPost("stays/{setId:int}/decision")]
+    [SwaggerOperation(Summary = "Decide uma permanência com fotos",
+        Description = @"`Join` junta os tempos com a permanência anterior (mesmo caminhão), `AdjustStart` faz a permanência começar no horário em que o caminhão
+já estava na doca, `KeepSeparate` e `KeepStart` registram que está certo como está e `Undo` desfaz. A decisão vai ao Supabase (argus.stay_decisions) e passa a
+valer no painel, nos relatórios e nos indicadores; sem conexão, fica pendente (`decisionPending`) e é reenviada. Os dados do coletor não mudam.",
+        OperationId = "DecideStayPhotoSet")]
+    [ProducesResponseType(typeof(ApiResponse<StayPhotoSetView>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> DecideAsync(int setId, [FromBody] StayDecisionRequest request, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("POST /api/photos/stays/{SetId}/decision | ação={Action} | TraceId={TraceId}", setId, request.Action, CurrentTraceId);
+        var view = await _photos.DecideAsync(setId, request.Action, cancellationToken);
+        return Ok(Success(view, view.DecisionPending ? "Decisão guardada; será enviada ao Supabase quando houver conexão." : "Decisão aplicada."));
     }
 
     [HttpGet("{photoId:long}")]

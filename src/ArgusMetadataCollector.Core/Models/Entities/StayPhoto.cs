@@ -13,7 +13,36 @@ public class DockPhotoSetting
 
     public bool Enabled { get; set; }
 
+    /// <summary>Região da vaga na foto, de 0 a 1 (esquerda, topo, largura, altura). Nula: região padrão.</summary>
+    public double? RegionX { get; set; }
+    public double? RegionY { get; set; }
+    public double? RegionWidth { get; set; }
+    public double? RegionHeight { get; set; }
+
+    /// <summary>Junta sozinho os casos de "provável mesmo caminhão" com nota de pelo menos <see cref="AutoJoinThreshold"/>. Desligado por padrão.</summary>
+    public bool AutoJoin { get; set; }
+
+    public double AutoJoinThreshold { get; set; } = 0.85;
+
     public DateTime UpdatedAtUtc { get; set; }
+}
+
+/// <summary>Decisão do administrador sobre uma permanência com fotos.</summary>
+public enum StayDecision
+{
+    None,
+
+    /// <summary>Mesmo caminhão: a permanência continua a anterior.</summary>
+    Joined,
+
+    /// <summary>Caminhões diferentes: as permanências ficam separadas.</summary>
+    KeptSeparate,
+
+    /// <summary>O caminhão já estava na doca: a entrada passa a ser a da primeira foto parecida.</summary>
+    StartAdjusted,
+
+    /// <summary>A entrada registrada está certa.</summary>
+    KeptStart,
 }
 
 /// <summary>Fotos de uma permanência. Enquanto <see cref="FinalizedAtUtc"/> é nulo, guarda todas as fotos tiradas; ao final, só as escolhidas.</summary>
@@ -49,6 +78,37 @@ public class StayPhotoSet
     public DateTime? ClosedAtUtc { get; set; }
 
     public DateTime? FinalizedAtUtc { get; set; }
+
+    /// <summary>Câmera da permanência no cálculo do coletor (a do vínculo da doca, a mesma do Supabase).</summary>
+    public int? StayCameraId { get; set; }
+
+    /// <summary>Permanência anterior que a comparação indica ser o mesmo caminhão.</summary>
+    public int? SameTruckSetId { get; set; }
+
+    /// <summary>Nota de semelhança (0 a 1) entre a última foto da anterior e a primeira desta.</summary>
+    public double? SameTruckScore { get; set; }
+
+    /// <summary>Saída da permanência anterior, para juntar.</summary>
+    public DateTime? PreviousEndUtc { get; set; }
+
+    /// <summary>Horário provável em que o caminhão já estava na doca (primeira foto parecida de uma presença curta).</summary>
+    public DateTime? AlreadySinceUtc { get; set; }
+
+    public double? AlreadyScore { get; set; }
+
+    /// <summary>Foto da presença curta comparada.</summary>
+    public long? AlreadyPhotoId { get; set; }
+
+    public StayDecision Decision { get; set; }
+
+    public bool DecisionAutomatic { get; set; }
+
+    public DateTime? DecidedAtUtc { get; set; }
+
+    /// <summary>A decisão ainda não foi gravada no Supabase.</summary>
+    public bool DecisionPending { get; set; }
+
+    public string? DecisionError { get; set; }
 
     public List<StayPhoto> Photos { get; set; } = new();
 }

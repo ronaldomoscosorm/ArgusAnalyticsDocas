@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.27** (21/12/2026, ramo `claude/fotos-permanencias`). A 1.0.26 está na `main`; a 1.0.25 está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.28** (22/12/2026, ramo `claude/comparacao-fotos`). A 1.0.27 está na `main` (tag `v1.0.27`) e instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -33,10 +33,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.25: tela **Turnos e turmas**, com a configuração guardada no Supabase.
     1.0.26: tela **Gravação**: entrada virtual da câmera ligada enquanto a doca tem permanência, para o AXIS Camera Station gravar.
     1.0.27: tela **Fotos**: fotos de conferência das permanências (entrada, saída e momentos suspeitos de troca de caminhão).
+    1.0.28: comparação das fotos (provável mesmo caminhão, caminhão já estava na doca) e decisão do administrador de juntar os tempos.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`) e 1.0.27 (`StayPhotos`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`) e 1.0.28 (`PhotoComparison`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -70,6 +71,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `acesso-coletor-restrito.sql` | Usuário de banco por coletor, que só grava os próprios dados (coletor 1.0.12+) | Não confirmado |
 | `permissoes-docas-site.sql` | `v_my_sites` (quem pode editar) e `set_dock_enabled` (ativar/desativar doca por site) | **Não aplicado**; testado em Postgres local |
 | `permanencias-suspeitas.sql` | Junta pedaços e duplicatas da mesma permanência (até 60 s), separa as menores que 10 min para análise e corrige a ocupação de horas vazias | **Aplicado** em 13/12/2026 |
+| `juntar-pedacos-90s.sql` | `org.v_stays_merged`: vazio de 60 a 90 s junta quando a anterior tem menos de 10 min e o conjunto tem parte de caminhão (`stay_rules.fragment_gap_seconds`) | **Aplicado** em 22/12/2026 |
+| `uniao-manual.sql` | `org.stay_joins`, `org.list_stays`, `org.join_stay`: união manual no SQL Editor | **Aplicado** em 22/12/2026 |
+| `decisoes-permanencias.sql` | `argus.stay_decisions`: decisões do Collector 1.0.28 (juntar / ajustar a entrada) aplicadas pela view | **Aplicado** em 22/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -126,6 +130,24 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - A seção `Photos` do `appsettings.json` é opcional: o pacote de atualização não traz o `appsettings.json`, e os padrões valem sem ela.
 - O usuário da câmera precisa do perfil **Visualizador** ou superior. **Não testado numa câmera real**; só com a câmera simulada dos testes
   (`StayPhotoTests`, 11 testes; `Photos.test.tsx`, 5 testes).
+
+## Comparação das fotos e decisão de juntar os tempos (coletor 1.0.28)
+
+- Motivo: a câmera perde por minutos o caminhão parado (empilhadeiras na frente, sem cair a comunicação) e a permanência é cortada. Em 22/12 na D05:
+  00:04-00:29 (6,7 + 16,5 min), 01:37/01:47 (DAF, dois registros), 03:04-03:42 (Axor, entrada registrada às 03:23) e 04:38-05:42 (VW, 7 min 36 s sem
+  detecção). Decisão do usuário: **não automatizar por enquanto**; o **administrador decide no Collector** se junta os tempos.
+- `StayPhotoSimilarity` (SkiaSharp): nota de 0 a 1 na região da vaga = 70% **forma** (tons de cinza reduzidos a 24 × 40, correlação) + 30% **cor**
+  (histograma HSV do teto e da cabine, pixels pouco saturados como neutros). Calibrada com as 62 fotos de 21-22/12: mesmo caminhão 0,71 a 0,99;
+  diferentes ou doca vazia 0,28 a 0,65. Limite `Photos:SimilarityThreshold` 0,68. Só a cor não serve: caminhões brancos diferentes ficam parecidos.
+- Marcações ao fechar a permanência: **provável mesmo caminhão** (anterior terminou até 15 min antes e a última foto dela é parecida com a entrada),
+  **caminhão já estava na doca** (presença curta, sem permanência, até 30 min antes com foto parecida) e **possível troca** só quando a foto de depois
+  do momento suspeito é diferente da de antes.
+- Região da vaga desenhada por doca na tela Fotos (padrão: a da D05). Junção automática por doca, **desligada**; limite padrão 0,85.
+- Decisões (`POST /api/photos/stays/{id}/decision`): Juntar, Manter separadas, Ajustar a entrada, Manter a entrada, Desfazer. Vão ao Supabase em
+  `argus.stay_decisions` pela conexão da réplica (pendentes reenviadas a cada minuto); `docs/decisoes-permanencias.sql` faz a view aplicar. Os dados do
+  coletor e o tempo real (sinalizador, overlay) não mudam. A tela do Collector abre sem login: qualquer pessoa com acesso pode decidir.
+- Testes: `StayPhotoTests` (16; o de Postgres real só roda com `ARGUS_TEST_PG`), `Photos.test.tsx` (7). **Não testado no coletor real.**
+- Pacote: a atualização traz `SkiaSharp.dll` e `libSkiaSharp.dll` (nativa); o `libSkiaSharp.pdb` (96 MB) fica fora dos pacotes.
 
 ## Sinalizadores das docas (coletor 1.0.18 a 1.0.21)
 

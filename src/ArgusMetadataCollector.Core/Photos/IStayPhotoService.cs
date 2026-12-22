@@ -4,7 +4,28 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 
 /// <summary>Fotos de conferência de uma doca.</summary>
 /// <param name="CameraId">Câmera que tira as fotos.</param>
-public sealed record DockPhotoOptions(int CameraId, bool Enabled);
+/// <param name="Region">Região da vaga na foto; nula usa a região padrão.</param>
+/// <param name="AutoJoin">Junta sozinho os casos de "provável mesmo caminhão" com nota de pelo menos <paramref name="AutoJoinThreshold"/>.</param>
+public sealed record DockPhotoOptions(int CameraId, bool Enabled, PhotoRegion? Region = null, bool AutoJoin = false, double AutoJoinThreshold = 0.85);
+
+/// <summary>O que o administrador decidiu sobre uma permanência.</summary>
+public enum StayDecisionAction
+{
+    /// <summary>Mesmo caminhão: junta os tempos com a permanência anterior.</summary>
+    Join,
+
+    /// <summary>Caminhões diferentes: mantém separadas.</summary>
+    KeepSeparate,
+
+    /// <summary>O caminhão já estava na doca: a entrada passa a ser a da primeira foto parecida.</summary>
+    AdjustStart,
+
+    /// <summary>A entrada registrada está certa.</summary>
+    KeepStart,
+
+    /// <summary>Desfaz a decisão.</summary>
+    Undo,
+}
 
 public enum DockPhotoState
 {
@@ -31,17 +52,30 @@ public sealed record PhotoCamera(int CameraId, string Name, string Host);
 
 /// <param name="StoredPhotos">Fotos guardadas (todas as docas).</param>
 /// <param name="StoredBytes">Espaço ocupado por elas.</param>
+/// <param name="SimilarityThreshold">Nota a partir da qual duas fotos mostram o mesmo caminhão.</param>
 public sealed record PhotoOverview(IReadOnlyList<DockPhotoView> Docks, IReadOnlyList<PhotoCamera> Cameras, int CaptureIntervalSeconds, int RetentionDays,
-    int StoredPhotos, long StoredBytes);
+    int StoredPhotos, long StoredBytes, double SimilarityThreshold, PhotoRegion DefaultRegion);
 
 public sealed record StayPhotoView(long Id, StayPhotoKind Kind, DateTime CapturedAtUtc, string? Note, int Bytes);
 
 /// <param name="Finalized">Falso enquanto a permanência está em andamento (ainda com todas as fotos).</param>
 /// <param name="Reasons">Momentos suspeitos, em horário de Brasília.</param>
+/// <param name="SameTruckScore">Nota da comparação com a permanência anterior ("provável mesmo caminhão"); nula sem marcação.</param>
+/// <param name="SameTruckPhotoId">Última foto da permanência anterior, para mostrar lado a lado.</param>
+/// <param name="AlreadySinceUtc">Horário provável em que o caminhão já estava na doca; nulo sem marcação.</param>
+/// <param name="AlreadyPhotoId">Foto da presença curta comparada.</param>
+/// <param name="CanJoin">A permanência existe no cálculo do coletor e pode ser juntada com a anterior.</param>
+/// <param name="DecisionPending">A decisão ainda não chegou ao Supabase.</param>
 public sealed record StayPhotoSetView(int Id, string DockCode, DateTime StayStartUtc, DateTime? StayEndUtc, double? DurationSeconds, string? Level,
-    bool Suspect, IReadOnlyList<string> Reasons, bool Finalized, IReadOnlyList<StayPhotoView> Photos);
+    bool Suspect, IReadOnlyList<string> Reasons, bool Finalized, IReadOnlyList<StayPhotoView> Photos,
+    double? SameTruckScore, long? SameTruckPhotoId, DateTime? PreviousEndUtc, DateTime? AlreadySinceUtc, double? AlreadyScore, long? AlreadyPhotoId,
+    StayDecision Decision, bool DecisionAutomatic, DateTime? DecidedAtUtc, bool DecisionPending, string? DecisionError, bool CanJoin);
 
-public sealed record StayPhotoQuery(string? DockCode, DateTime? FromUtc, DateTime? ToUtc, bool SuspectOnly, int Page = 1, int PageSize = 20);
+/// <param name="Filter">
+/// <c>marked</c> (qualquer marcação, padrão da tela), <c>suspect</c> (possível troca), <c>same</c> (provável mesmo caminhão),
+/// <c>already</c> (caminhão já estava na doca), <c>decided</c> (com decisão) ou <c>all</c>. Nulo: usa <paramref name="SuspectOnly"/>.
+/// </param>
+public sealed record StayPhotoQuery(string? DockCode, DateTime? FromUtc, DateTime? ToUtc, bool SuspectOnly, int Page = 1, int PageSize = 20, string? Filter = null);
 
 public sealed record StayPhotoPage(IReadOnlyList<StayPhotoSetView> Items, int Total, int Page, int PageSize);
 
@@ -67,6 +101,14 @@ public interface IStayPhotoService
 
     /// <summary>Permanências com fotos, da mais recente para a mais antiga.</summary>
     Task<StayPhotoPage> ListAsync(StayPhotoQuery query, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Registra a decisão do administrador e a envia ao Supabase (<c>argus.stay_decisions</c>), onde passa a valer no painel, nos relatórios e
+    /// nos indicadores. Sem conexão, fica pendente e é reenviada. Os dados do coletor não mudam.
+    /// </summary>
+    /// <exception cref="KeyNotFoundException">Permanência sem fotos com esse número.</exception>
+    /// <exception cref="ArgumentException">A ação não se aplica (ex.: ajustar a entrada sem a marcação "caminhão já estava na doca").</exception>
+    Task<StayPhotoSetView> DecideAsync(int setId, StayDecisionAction action, CancellationToken cancellationToken = default);
 
     /// <summary>Caminho do arquivo JPEG; nulo se a foto não existe mais.</summary>
     Task<string?> PhotoFileAsync(long photoId, CancellationToken cancellationToken = default);

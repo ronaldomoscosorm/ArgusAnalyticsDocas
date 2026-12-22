@@ -194,6 +194,21 @@ public static class ReplicaSchema
             detail jsonb not null,
             primary key (collector_id, id));
 
+        -- Decisões do administrador na tela Fotos (coletor 1.0.28+): juntar os tempos ou ajustar a entrada. Ver docs/decisoes-permanencias.sql.
+        create table if not exists argus.stay_decisions (
+            collector_id uuid not null,
+            camera_id int not null,
+            dock_code text not null,
+            stay_start_utc timestamptz not null,
+            kind text not null check (kind in ('join', 'start')),
+            previous_end_utc timestamptz,
+            new_start_utc timestamptz,
+            active boolean not null default true,
+            automatic boolean not null default false,
+            score double precision,
+            decided_at_utc timestamptz not null default now(),
+            primary key (collector_id, camera_id, dock_code, stay_start_utc, kind));
+
         alter table argus.schema_info enable row level security;
         alter table argus.collectors enable row level security;
         alter table argus.cameras enable row level security;
@@ -208,6 +223,7 @@ public static class ReplicaSchema
         alter table argus.shift_configs enable row level security;
         alter table argus.shift_overrides enable row level security;
         alter table argus.shift_config_log enable row level security;
+        alter table argus.stay_decisions enable row level security;
 
         insert into argus.schema_info (id, version) values (1, 2)
         on conflict (id) do update set version = greatest(argus.schema_info.version, excluded.version), updated_at_utc = now();
