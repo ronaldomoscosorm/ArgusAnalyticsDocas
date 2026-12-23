@@ -105,12 +105,21 @@ public sealed class StayPhotoRuntime : IDisposable
         public string? LastError { get; set; }
         public DateTime? NextAttemptUtc { get; set; }
 
-        /// <summary>Queda em conferência ao vivo.</summary>
+        /// <summary>Foto do caminhão entrando, à espera de a doca ser dada como ocupada.</summary>
+        public (DateTime SinceUtc, Moment Photo)? Arrival { get; set; }
+
+        /// <summary>Últimas fotos da permanência, só em memória: quando a detecção cai, dizem como estava a vaga segundos antes e depois.</summary>
+        public List<Moment> Recent { get; } = new();
+
         /// <summary>Queda da detecção que já tem a foto do caminhão saindo.</summary>
         public DateTime? LeavingGapUtc { get; set; }
 
+        /// <summary>Queda em conferência ao vivo.</summary>
         public LiveGap? Gap { get; set; }
     }
+
+    /// <param name="Stored">Já está gravada entre as fotos da permanência.</param>
+    internal sealed record Moment(DateTime AtUtc, byte[] Bytes, bool Stored = false);
 
     /// <summary>Queda de detecção sendo conferida por foto.</summary>
     /// <param name="EmptySinceUtc">Desde quando a câmera não detecta o caminhão.</param>

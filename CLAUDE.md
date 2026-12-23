@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.32** (23/12/2026, ramo `claude/fotos-supabase-1031`, que parte da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -39,6 +39,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     opcional ao Claude nas fotos em dúvida.
     1.0.31: até 4 fotos por permanência (entrando, parado no início, parado no fim e saindo) e envio opcional ao Supabase, para o painel com login.
     1.0.32: ligar esse envio manda também as fotos já guardadas no computador.
+    1.0.33: foto de chegada sem esperar os 30 s da faixa Amarelo e foto de até uns 15 s antes da saída.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -142,9 +143,12 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Pedido do usuário (23/12/2026): ver no painel Doca o caminhão entrando e saindo, para tirar dúvidas. Opção por doca na tela **Fotos** (`CloudUpload`),
   **desligada por padrão** (ligada pelo usuário em 23/12/2026). Desde a 1.0.32, ligar ou atualizar envia também as já guardadas (30 dias; desde
   21/12), marcadas em `UploadedAtUtc`; as da 1.0.27, sem câmera gravada, usam o vínculo da doca. As antigas só têm entrada e última na vaga. Exige `docs/fotos-permanencias.sql`.
-- Tipos: `Entry` (entrando: a primeira, até 5 s depois de a câmera detectar), `Parked` (a primeira 15 s ou mais depois), `Exit` (última na vaga) e `Leaving`
-  (saindo: logo que a câmera deixa de detectar ou, se a foto confirmou o caminhão, a primeira que não o mostra mais). `Suspect` fica só no coletor.
-- `Leaving` não entra em nenhuma comparação (referência, mesmo caminhão, já estava, junção). Why: a vaga pode estar vazia ou o caminhão pela metade.
+- Tipos: `Arriving` (entrando, até uns 15 s depois da detecção), `Entry` (a primeira com a doca ocupada, 30 s depois), `Exit` (última periódica na vaga),
+  `LastSeen` (segundos antes de a detecção cair) e `Leaving` (saindo: logo que a câmera deixa de detectar ou, se a foto confirmou o caminhão, a primeira que não o mostra mais). `Suspect` fica só no coletor.
+- `Arriving`, `LastSeen` e `Leaving` não entram em nenhuma comparação (referência, mesmo caminhão, já estava, junção). Why: a vaga pode estar vazia ou o
+  caminhão em movimento. `Parked` só existe sem a de chegada. `StayPhotoUploader.ForPanel` escolhe as quatro que vão ao painel.
+- Durante a permanência há uma foto a cada 5 s só na memória (as 5 últimas); vão para o disco apenas a de antes e a de depois da queda. Why: a periódica é
+  de 60 em 60 s, e em 23/12 a última ficou 54 s antes da saída. A doca só aparece ocupada 30 s depois da detecção: para a chegada, usar `DockNow.OpenSinceUtc`.
 - `StayPhotoUploadWorker` envia a cada 30 s, fora do ciclo das capturas. Why: internet lenta não pode atrasar a conferência ao vivo. Falha mantém a fila
   (`UploadPending`) e aparece na tela **Fotos**.
 - As fotos ficam em `bytea` no próprio banco, não no Storage. Why: o coletor já tem a conexão da réplica e não precisa de outra chave. Cerca de 17 MB por dia
@@ -331,7 +335,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 23/12/2026)
 
-- **Coletor 1.0.32 (inclui a 1.0.30 e a 1.0.31, todas fora da `main`):** instalar o pacote de atualização e conferir as fotos antigas no painel; gravar a
+- **Coletor 1.0.33 (inclui da 1.0.30 à 1.0.32, todas fora da `main`; a 1.0.32 está instalada e enviou 48 permanências antigas):** instalar e conferir chegada e saída no painel; gravar a
   chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com as anteriores) só depois disso.
 
 **Coletor 1.0.28 (fotos e decisões)**

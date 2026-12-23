@@ -239,10 +239,9 @@ public class StayPhotoTests
         Assert.Equal(DockPhotoState.Idle, (await site.D01Async()).State);
 
         var arrival = site.Time.Now;
-        await site.RunForAsync(TimeSpan.FromSeconds(150), total: 1);           // foto a partir de 30 s, depois a cada 60 s
-        Assert.Equal(3, site.Camera.SnapshotCalls.Count);
+        await site.RunForAsync(TimeSpan.FromSeconds(150), total: 1);           // a de chegada, a de 30 s e depois uma a cada 60 s; as outras ficam na memória
         var d01 = await site.D01Async();
-        Assert.Equal((DockPhotoState.Capturing, 3), (d01.State, d01.CurrentPhotos));
+        Assert.Equal((DockPhotoState.Capturing, 4), (d01.State, d01.CurrentPhotos));
         Assert.Equal("?resolution=1280x720&compression=30", site.Camera.SnapshotCalls[0]);
 
         var gap = site.Time.Now;
@@ -260,7 +259,7 @@ public class StayPhotoTests
         Assert.True(set.Suspect);
         Assert.Contains("vaga vazia por 30 s", set.Reasons);
         var kept = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
-        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Suspect, StayPhotoKind.Suspect, StayPhotoKind.Exit, StayPhotoKind.Leaving }, kept.Select(p => p.Kind));
+        Assert.Equal(new[] { StayPhotoKind.Arriving, StayPhotoKind.Entry, StayPhotoKind.Suspect, StayPhotoKind.Suspect, StayPhotoKind.Exit, StayPhotoKind.Leaving }, kept.Select(p => p.Kind));
         Assert.True(kept[2].CapturedAtUtc <= gap && kept[3].CapturedAtUtc >= gap.AddSeconds(30));
         Assert.True(kept[4].CapturedAtUtc <= leaving);                         // as fotos da tolerância, com a vaga vazia, saem
         Assert.True(taken > kept.Count);
@@ -272,12 +271,12 @@ public class StayPhotoTests
 
         var page = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery("d01", null, null, SuspectOnly: true)));
         var item = Assert.Single(page.Items);
-        Assert.Equal((true, 6, "Entrada"), (item.Finalized, item.Photos.Count, item.Photos[0].Note));
+        Assert.Equal((true, 6, "Entrando"), (item.Finalized, item.Photos.Count, item.Photos[0].Note));
         Assert.Equal(DockPhotoState.Idle, (await site.D01Async()).State);
     }
 
     [Fact]
-    public async Task A_normal_stay_keeps_the_four_photos_and_no_suspicion()
+    public async Task A_normal_stay_keeps_arrival_and_departure_photos_and_no_suspicion()
     {
         await using var site = await Site.StartAsync();
         await site.ConfigureAsync();
@@ -285,7 +284,7 @@ public class StayPhotoTests
         await site.RunForAsync(TimeSpan.FromSeconds(120), total: 0);
         var set = Assert.Single(await site.SetsAsync());
         Assert.False(set.Suspect);
-        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Exit, StayPhotoKind.Leaving }, set.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => p.Kind));
+        Assert.Equal(new[] { StayPhotoKind.Arriving, StayPhotoKind.Entry, StayPhotoKind.Exit, StayPhotoKind.LastSeen, StayPhotoKind.Leaving }, set.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => p.Kind));
         Assert.Empty((await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, SuspectOnly: true)))).Items);
     }
 
@@ -446,7 +445,7 @@ public class StayPhotoTests
         Assert.Null(sets[0].Level);                                              // a presença curta guarda a foto, sem permanência
         var stay = sets[1];
         Assert.Equal(seen, stay.AlreadySinceUtc);
-        Assert.Equal(sets[0].Photos.OrderBy(p => p.CapturedAtUtc).First().Id, stay.AlreadyPhotoId);
+        Assert.Equal(sets[0].Photos.Single(p => p.Kind == StayPhotoKind.Entry).Id, stay.AlreadyPhotoId);
         Assert.Null(stay.SameTruckScore);                                        // a anterior não é permanência
 
         await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.DecideAsync(sets[0].Id, StayDecisionAction.Join)));
@@ -709,6 +708,7 @@ public class StayPhotoTests
         await using var site = await Site.StartAsync();
         await site.ConfigureAsync(liveCheck: liveCheck);
         await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        var arrived = site.Time.Now;
         await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
         await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);                // queda curta: a foto dela não é a da saída
         await site.RunForAsync(TimeSpan.FromMinutes(2), total: 1);
@@ -718,14 +718,18 @@ public class StayPhotoTests
 
         var set = Assert.Single(await site.SetsAsync());
         var photos = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
-        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Exit, StayPhotoKind.Leaving }, photos.Select(p => p.Kind));
-        Assert.InRange(photos[^1].CapturedAtUtc, left, left.AddSeconds(15));
-        Assert.True(photos[2].CapturedAtUtc <= set.StayEndUtc);
+        // O painel mostra o caminhão chegando, parado, segundos antes da saída (o usuário reclamou de 54 s em 23/12/2026) e saindo.
+        var shown = StayPhotoUploader.ForPanel(set.Photos.ToList()).ToList();
+        Assert.Equal(new[] { "entry", "parked", "exit", "leaving" }, shown.Select(p => p.Name));
+        Assert.InRange(shown[0].Photo.CapturedAtUtc, arrived, arrived.AddSeconds(15));
+        Assert.InRange(shown[1].Photo.CapturedAtUtc, arrived.AddSeconds(25), arrived.AddSeconds(45));
+        Assert.InRange(shown[2].Photo.CapturedAtUtc, left.AddSeconds(-15), left.AddMilliseconds(1));
+        Assert.InRange(shown[3].Photo.CapturedAtUtc, left, left.AddSeconds(15));
         Assert.False(set.UploadPending);
         // Só os arquivos das fotos guardadas ficam no disco.
         await using var scope = site.Db.Scope();
         var root = scope.ServiceProvider.GetRequiredService<StayPhotoStore>().Root;
-        Assert.Equal(4, Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length);
+        Assert.Equal(photos.Count, Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length);
     }
 
     /// <summary>A câmera perde o caminhão, as fotos o confirmam por 3 min e só então ele sai: a foto da saída é a desse momento, não a da queda.</summary>
@@ -785,7 +789,7 @@ public class StayPhotoTests
             var first = await ctx.StayPhotoSets.Include(s => s.Photos).OrderBy(s => s.StayStartUtc).FirstAsync();
             first.StayCameraId = null;
             await ctx.SaveChangesAsync();
-            File.WriteAllBytes(site.Store.FullPath(first.Photos.Single(p => p.Kind == StayPhotoKind.Entry).FileName)!, Array.Empty<byte>());
+            File.WriteAllBytes(site.Store.FullPath(first.Photos.Single(p => p.Kind == StayPhotoKind.Arriving).FileName)!, Array.Empty<byte>());
         }
         await UploadAsync(site);
         Assert.Equal(0, (await QueueAsync(site)).Pending);

@@ -28,7 +28,7 @@ const states: Record<DockPhotoView["state"], { label: string; variant: "default"
   Failed: { label: "com falha", variant: "destructive" },
 };
 
-const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Parked: "Parado", Exit: "Última na vaga", Leaving: "Saindo", Suspect: "Possível troca" };
+const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Parked: "Parado", Exit: "Última na vaga", Arriving: "Entrando", LastSeen: "Antes de sair", Leaving: "Saindo", Suspect: "Possível troca" };
 
 const filters: { value: StayPhotoFilter; label: string }[] = [
   { value: "marked", label: "Com marcação ou decisão" },

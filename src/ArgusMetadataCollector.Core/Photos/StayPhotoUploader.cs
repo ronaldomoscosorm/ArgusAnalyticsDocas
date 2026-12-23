@@ -17,11 +17,23 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 /// <summary>Envia ao Supabase (<c>argus.stay_photos</c>) as fotos de entrada e saída das docas com o envio ligado.</summary>
 public sealed class StayPhotoUploader
 {
-    /// <summary>Fotos que o painel mostra e o nome de cada uma no Supabase. As de "possível troca" ficam só no coletor.</summary>
-    internal static readonly IReadOnlyDictionary<StayPhotoKind, string> Kinds = new Dictionary<StayPhotoKind, string>
+    /// <summary>
+    /// As quatro fotos que o painel mostra e o nome de cada uma no Supabase. Sem a foto do caminhão entrando (permanências de antes da 1.0.33 ou
+    /// coletor reiniciado), vale a primeira da permanência; sem a de segundos antes da saída, a última. As de "possível troca" ficam só no coletor.
+    /// </summary>
+    internal static IEnumerable<(string Name, StayPhoto Photo)> ForPanel(IReadOnlyCollection<StayPhoto> photos)
     {
-        [StayPhotoKind.Entry] = "entry", [StayPhotoKind.Parked] = "parked", [StayPhotoKind.Exit] = "exit", [StayPhotoKind.Leaving] = "leaving",
-    };
+        StayPhoto? Of(StayPhotoKind kind) => photos.FirstOrDefault(p => p.Kind == kind);
+        var arriving = Of(StayPhotoKind.Arriving);
+        var chosen = new (string Name, StayPhoto? Photo)[]
+        {
+            ("entry", arriving ?? Of(StayPhotoKind.Entry)),
+            ("parked", arriving is null ? Of(StayPhotoKind.Parked) : Of(StayPhotoKind.Entry)),
+            ("exit", Of(StayPhotoKind.LastSeen) ?? Of(StayPhotoKind.Exit)),
+            ("leaving", Of(StayPhotoKind.Leaving)),
+        };
+        return chosen.Where(c => c.Photo is not null).Select(c => (c.Name, c.Photo!));
+    }
 
     private readonly CollectorDbContext _db;
     private readonly StayPhotoStore _store;
@@ -103,7 +115,7 @@ public sealed class StayPhotoUploader
         if (set.StayEndUtc is not { } end || (set.StayCameraId ?? await MappedCameraAsync(set, cancellationToken)) is not { } camera)
             return 0;
         var sent = 0;
-        foreach (var photo in set.Photos.Where(p => Kinds.ContainsKey(p.Kind)))
+        foreach (var (name, photo) in ForPanel(set.Photos))
         {
             // Apagada pelo prazo ou à mão antes do envio: segue com as outras.
             if (_store.FullPath(photo.FileName) is not { } path || !File.Exists(path))
@@ -125,7 +137,7 @@ public sealed class StayPhotoUploader
             command.Parameters.Add(new NpgsqlParameter<string>("dock", set.DockCode));
             command.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = Utc(set.StayStartUtc) });
             command.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = Utc(end) });
-            command.Parameters.Add(new NpgsqlParameter<string>("kind", Kinds[photo.Kind]));
+            command.Parameters.Add(new NpgsqlParameter<string>("kind", name));
             command.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = Utc(photo.CapturedAtUtc) });
             command.Parameters.Add(new NpgsqlParameter("jpeg", NpgsqlDbType.Bytea) { Value = await File.ReadAllBytesAsync(path, cancellationToken) });
             await command.ExecuteNonQueryAsync(cancellationToken);

@@ -180,6 +180,12 @@ public enum StayPhotoKind
 
     /// <summary>Caminhão já parado, no começo da permanência.</summary>
     Parked,
+
+    /// <summary>Logo que a câmera detectou o caminhão, antes de a doca ser dada como ocupada: ele entrando. Fora das comparações.</summary>
+    Arriving,
+
+    /// <summary>Segundos antes de a câmera deixar de detectar o caminhão. Fora das comparações, porque ele já pode estar em movimento.</summary>
+    LastSeen,
 }
 
 /// <summary>Uma foto JPEG, guardada em arquivo na pasta de fotos.</summary>
