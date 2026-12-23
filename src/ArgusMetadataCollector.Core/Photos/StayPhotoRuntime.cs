@@ -70,6 +70,10 @@ public sealed class StayPhotoRuntime : IDisposable
     /// <summary>Consultas ao Claude sobre permanências já encerradas, por conjunto de fotos. Um reinício as descarta: a marcação fica para o administrador.</summary>
     internal ConcurrentDictionary<int, StayReview> Reviews { get; } = new();
 
+    /// <summary>Por que o último envio de fotos ao Supabase falhou; nulo se funcionou.</summary>
+    internal string? UploadError { get; set; }
+    internal DateTime? LastUploadUtc { get; set; }
+
     internal DateOnly AiDay { get; private set; }
     internal int AiCalls { get; private set; }
     internal DateTime? AiLastAnswerUtc { get; set; }
@@ -102,6 +106,9 @@ public sealed class StayPhotoRuntime : IDisposable
         public DateTime? NextAttemptUtc { get; set; }
 
         /// <summary>Queda em conferência ao vivo.</summary>
+        /// <summary>Queda da detecção que já tem a foto do caminhão saindo.</summary>
+        public DateTime? LeavingGapUtc { get; set; }
+
         public LiveGap? Gap { get; set; }
     }
 
@@ -110,6 +117,9 @@ public sealed class StayPhotoRuntime : IDisposable
     /// <param name="Reference">Foto do caminhão parado, de antes da queda; nula sem uma foto confiável.</param>
     internal sealed record LiveGap(DateTime EmptySinceUtc, byte[]? Reference)
     {
+        /// <summary>Uma foto confirmou o caminhão depois da última foto de saída: a próxima que não o mostrar é a dele saindo.</summary>
+        public bool LeavingPending { get; set; }
+
         public DateTime? LastCheckUtc { get; set; }
 
         /// <summary>Última foto que confirmou o caminhão nesta queda.</summary>

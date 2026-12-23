@@ -190,8 +190,8 @@ public class StayPhotoTests
 
         public Task RunAsync() => UseAsync(async s => { await s.RunOnceAsync(); return true; });
         public async Task<DockPhotoView> D01Async() => (await UseAsync(s => s.GetAsync())).Docks.Single(d => d.DockCode == "D01");
-        public Task<PhotoOverview> ConfigureAsync(bool enabled = true, bool autoJoin = false, bool liveCheck = false, bool aiCheck = false) =>
-            UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled, null, autoJoin, 0.85, liveCheck, aiCheck)));
+        public Task<PhotoOverview> ConfigureAsync(bool enabled = true, bool autoJoin = false, bool liveCheck = false, bool aiCheck = false, bool cloud = false) =>
+            UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled, null, autoJoin, 0.85, liveCheck, aiCheck, cloud)));
 
         public async Task<List<StayPhotoSet>> SetsAsync()
         {
@@ -260,9 +260,9 @@ public class StayPhotoTests
         Assert.True(set.Suspect);
         Assert.Contains("vaga vazia por 30 s", set.Reasons);
         var kept = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
-        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Suspect, StayPhotoKind.Suspect, StayPhotoKind.Exit }, kept.Select(p => p.Kind));
-        Assert.True(kept[1].CapturedAtUtc <= gap && kept[2].CapturedAtUtc >= gap.AddSeconds(30));
-        Assert.True(kept[3].CapturedAtUtc <= leaving);                         // as fotos da tolerância, com a vaga vazia, saem
+        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Suspect, StayPhotoKind.Suspect, StayPhotoKind.Exit, StayPhotoKind.Leaving }, kept.Select(p => p.Kind));
+        Assert.True(kept[2].CapturedAtUtc <= gap && kept[3].CapturedAtUtc >= gap.AddSeconds(30));
+        Assert.True(kept[4].CapturedAtUtc <= leaving);                         // as fotos da tolerância, com a vaga vazia, saem
         Assert.True(taken > kept.Count);
 
         // Só os arquivos das fotos guardadas continuam na pasta.
@@ -272,12 +272,12 @@ public class StayPhotoTests
 
         var page = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery("d01", null, null, SuspectOnly: true)));
         var item = Assert.Single(page.Items);
-        Assert.Equal((true, 4, "Entrada"), (item.Finalized, item.Photos.Count, item.Photos[0].Note));
+        Assert.Equal((true, 6, "Entrada"), (item.Finalized, item.Photos.Count, item.Photos[0].Note));
         Assert.Equal(DockPhotoState.Idle, (await site.D01Async()).State);
     }
 
     [Fact]
-    public async Task A_normal_stay_keeps_only_entry_and_exit()
+    public async Task A_normal_stay_keeps_the_four_photos_and_no_suspicion()
     {
         await using var site = await Site.StartAsync();
         await site.ConfigureAsync();
@@ -285,7 +285,7 @@ public class StayPhotoTests
         await site.RunForAsync(TimeSpan.FromSeconds(120), total: 0);
         var set = Assert.Single(await site.SetsAsync());
         Assert.False(set.Suspect);
-        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Exit }, set.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => p.Kind));
+        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Exit, StayPhotoKind.Leaving }, set.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => p.Kind));
         Assert.Empty((await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, SuspectOnly: true)))).Items);
     }
 
@@ -391,7 +391,7 @@ public class StayPhotoTests
         var marked = await site.UseAsync(s => s.ListAsync(new StayPhotoQuery(null, null, null, false, Filter: "same")));
         var item = Assert.Single(marked.Items);
         Assert.True(item.CanJoin);
-        Assert.Equal(first.Photos.OrderBy(p => p.CapturedAtUtc).Last().Id, item.SameTruckPhotoId);
+        Assert.Equal(first.Photos.Single(p => p.Kind == StayPhotoKind.Exit).Id, item.SameTruckPhotoId);
 
         // Sem a conexão com o Supabase, a decisão fica guardada e pendente.
         var joined = await site.UseAsync(s => s.DecideAsync(second.Id, StayDecisionAction.Join));
@@ -685,6 +685,150 @@ public class StayPhotoTests
         Assert.Null(sets[0].Level);
         Assert.Equal(arrival, sets[1].StayStartUtc);
         Assert.NotNull(sets[1].Level);
+    }
+
+    // ---------- Fotos para o painel (1.0.31) ----------
+
+    private static async Task UploadAsync(Site site)
+    {
+        await using var scope = site.Db.Scope();
+        await scope.ServiceProvider.GetRequiredService<StayPhotoUploader>().RunOnceAsync();
+    }
+
+    private static async Task<(int Pending, string? Error)> QueueAsync(Site site)
+    {
+        var view = (await site.UseAsync(s => s.GetAsync())).Upload;
+        return (view.Pending, view.LastError);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Keeps_the_truck_arriving_parked_and_leaving(bool liveCheck)
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: liveCheck);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);                // queda curta: a foto dela não é a da saída
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+
+        var set = Assert.Single(await site.SetsAsync());
+        var photos = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
+        Assert.Equal(new[] { StayPhotoKind.Entry, StayPhotoKind.Parked, StayPhotoKind.Exit, StayPhotoKind.Leaving }, photos.Select(p => p.Kind));
+        Assert.InRange(photos[^1].CapturedAtUtc, left, left.AddSeconds(15));
+        Assert.True(photos[2].CapturedAtUtc <= set.StayEndUtc);
+        Assert.False(set.UploadPending);
+        // Só os arquivos das fotos guardadas ficam no disco.
+        await using var scope = site.Db.Scope();
+        var root = scope.ServiceProvider.GetRequiredService<StayPhotoStore>().Root;
+        Assert.Equal(4, Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length);
+    }
+
+    /// <summary>A câmera perde o caminhão, as fotos o confirmam por 3 min e só então ele sai: a foto da saída é a desse momento, não a da queda.</summary>
+    [Fact]
+    public async Task Leaving_photo_follows_the_truck_confirmed_by_photos()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(4), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 0);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromMinutes(3));
+
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.NotNull(set.FinalizedAtUtc);
+        var photo = Assert.Single(set.Photos, p => p.Kind == StayPhotoKind.Leaving);
+        Assert.InRange(photo.CapturedAtUtc, left, left.AddSeconds(15));
+        Assert.True(set.Photos.Single(p => p.Kind == StayPhotoKind.Exit).CapturedAtUtc < photo.CapturedAtUtc);
+    }
+
+    [Fact]
+    public async Task Photos_wait_for_the_supabase_and_leave_the_queue_when_the_option_is_off()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(cloud: true);
+        await TwoStaysAsync(site, Pink);
+        await UploadAsync(site);
+        var (pending, error) = await QueueAsync(site);
+        Assert.Equal(2, pending);
+        Assert.Contains("Configure a conexão", error);
+        await site.ConfigureAsync(cloud: false);
+        await UploadAsync(site);
+        Assert.Equal(0, (await QueueAsync(site)).Pending);
+    }
+
+    /// <summary>
+    /// Contra um Postgres real: ligar o envio manda as permanências já guardadas, inclusive as da 1.0.27 (sem a câmera gravada), e um arquivo
+    /// estragado não trava as outras. Ligar de novo não repete o envio.
+    /// </summary>
+    [Fact]
+    public async Task Turning_the_upload_on_sends_the_stored_photos_in_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG_FOTOS");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await TwoStaysAsync(site, Pink);
+        Guid collector;
+        await using (var scope = site.Db.Scope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IReplicationService>().UpdateAsync(false, cs, null, false);
+            var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
+            collector = (await ctx.ReplicationTargets.SingleAsync()).CollectorId;
+            var first = await ctx.StayPhotoSets.Include(s => s.Photos).OrderBy(s => s.StayStartUtc).FirstAsync();
+            first.StayCameraId = null;
+            await ctx.SaveChangesAsync();
+            File.WriteAllBytes(site.Store.FullPath(first.Photos.Single(p => p.Kind == StayPhotoKind.Entry).FileName)!, Array.Empty<byte>());
+        }
+        await UploadAsync(site);
+        Assert.Equal(0, (await QueueAsync(site)).Pending);
+
+        await site.ConfigureAsync(cloud: true);
+        Assert.Equal(2, (await QueueAsync(site)).Pending);
+        await UploadAsync(site);
+        Assert.Equal((0, (string?)null), await QueueAsync(site));
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        Assert.Equal($"7 {site.CameraId}", (string)(await new NpgsqlCommand(
+            $"select count(*) || ' ' || string_agg(distinct camera_id::text, ',') from argus.stay_photos where collector_id = '{collector}'", check).ExecuteScalarAsync())!);
+        await site.ConfigureAsync(cloud: true);
+        Assert.Equal(0, (await QueueAsync(site)).Pending);
+    }
+
+    /// <summary>Contra um Postgres real (ARGUS_TEST_PG_FOTOS, com docs/fotos-permanencias.sql aplicado): as fotos chegam a argus.stay_photos.</summary>
+    [Fact]
+    public async Task Photos_reach_the_supabase_table_in_postgres()
+    {
+        var cs = Environment.GetEnvironmentVariable("ARGUS_TEST_PG_FOTOS");
+        if (string.IsNullOrEmpty(cs))
+            return;
+        await using var site = await Site.StartAsync();
+        await site.UseAsync(async _ =>
+        {
+            await using var scope = site.Db.Scope();
+            await scope.ServiceProvider.GetRequiredService<IReplicationService>().UpdateAsync(false, cs, null, false);
+            return true;
+        });
+        await site.ConfigureAsync(cloud: true);
+        await TwoStaysAsync(site, Pink);
+        await UploadAsync(site);
+        Assert.Equal((0, (string?)null), await QueueAsync(site));
+        await using var scope = site.Db.Scope();
+        var collector = (await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().ReplicationTargets.SingleAsync()).CollectorId;
+        await using var check = new NpgsqlConnection(cs);
+        await check.OpenAsync();
+        Assert.Equal("entry,parked,exit,leaving", (string)(await new NpgsqlCommand($"""
+            select string_agg(kind, ',' order by captured_at_utc) from argus.stay_photos p
+            where collector_id = '{collector}' and get_byte(jpeg, 0) = 255
+              and stay_start_utc = (select max(stay_start_utc) from argus.stay_photos x where x.collector_id = p.collector_id)
+            """, check).ExecuteScalarAsync())!);
     }
 
     /// <summary>Contra um Postgres real (ARGUS_TEST_PG): a decisão vai para argus.stay_decisions e desfazer a desativa.</summary>

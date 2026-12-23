@@ -26,6 +26,7 @@ public class StayPhotoSetConfiguration : IEntityTypeConfiguration<StayPhotoSet>
         builder.Property(x => x.AiVerdict).HasMaxLength(20);
         builder.Property(x => x.AiReason).HasMaxLength(300);
         builder.HasIndex(x => x.DecisionPending);
+        builder.HasIndex(x => x.UploadPending);
         // A câmera pode ser removida depois: as fotos continuam até o prazo de guarda.
         builder.HasIndex(x => new { x.DockCode, x.StayStartUtc });
         builder.HasIndex(x => x.FinalizedAtUtc);

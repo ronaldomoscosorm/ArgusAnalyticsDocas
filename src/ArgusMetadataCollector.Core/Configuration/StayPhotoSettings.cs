@@ -6,8 +6,8 @@ public class StayPhotoSettings
     /// <summary>Pasta das fotos; relativa à pasta do serviço (padrão <c>data/photos</c>).</summary>
     public string Directory { get; set; } = "data/photos";
 
-    /// <summary>Intervalo de verificação das docas (padrão 10 s).</summary>
-    public int UpdateIntervalSeconds { get; set; } = 10;
+    /// <summary>Intervalo de verificação das docas (padrão 5 s): quanto menor, mais perto da chegada e da saída saem as fotos.</summary>
+    public int UpdateIntervalSeconds { get; set; } = 5;
 
     /// <summary>Intervalo entre fotos enquanto a doca está ocupada (padrão 60 s).</summary>
     public int CaptureIntervalSeconds { get; set; } = 60;

@@ -28,7 +28,7 @@ const states: Record<DockPhotoView["state"], { label: string; variant: "default"
   Failed: { label: "com falha", variant: "destructive" },
 };
 
-const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Exit: "Saída", Suspect: "Possível troca" };
+const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Parked: "Parado", Exit: "Última na vaga", Leaving: "Saindo", Suspect: "Possível troca" };
 
 const filters: { value: StayPhotoFilter; label: string }[] = [
   { value: "marked", label: "Com marcação ou decisão" },
@@ -48,6 +48,7 @@ const schema = z.object({
   enabled: z.boolean(),
   liveCheck: z.boolean(),
   aiCheck: z.boolean(),
+  cloudUpload: z.boolean(),
   autoJoin: z.boolean(),
   autoJoinThreshold: z.coerce.number().min(0.5, "De 0,50 a 0,99.").max(0.99, "De 0,50 a 0,99."),
 });
@@ -100,6 +101,7 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
       enabled: dock.options?.enabled ?? true,
       liveCheck: dock.options?.liveCheck ?? true,
       aiCheck: dock.options?.aiCheck ?? false,
+      cloudUpload: dock.options?.cloudUpload ?? false,
       autoJoin: dock.options?.autoJoin ?? false,
       autoJoinThreshold: dock.options?.autoJoinThreshold ?? 0.85,
     },
@@ -109,7 +111,7 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
   const autoJoin = form.watch("autoJoin");
   const submit = form.handleSubmit((v) => actions.save.mutate({
     dockCode: dock.dockCode, cameraId: Number(v.cameraId), enabled: v.enabled, region: region && region.width > 0.02 && region.height > 0.02 ? region : null,
-    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold, liveCheck: v.liveCheck, aiCheck: v.aiCheck,
+    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold, liveCheck: v.liveCheck, aiCheck: v.aiCheck, cloudUpload: v.cloudUpload,
   }, { onSuccess: onClose }));
 
   return (
@@ -168,6 +170,19 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
         <p className="text-xs text-muted-foreground">
           Envia para a Anthropic, pela internet, só o recorte da vaga das duas fotos, que pode mostrar placas e pessoas. Cada consulta tem custo.
           {!overview.ai.hasKey && " Cadastre antes a chave da API, no quadro Claude."}
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="cloudUpload" render={({ field }) => (
+            <Checkbox id="photo-cloud" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-cloud">Enviar as fotos de entrada e saída para o painel</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Guarda no Supabase até 4 fotos por caminhão (entrada, parado, última na vaga e saindo), que podem mostrar placas e pessoas. No painel, só quem
+          entra com login e tem acesso ao site as vê. Ao ligar, as fotos já guardadas neste computador também são enviadas.
         </p>
       </div>
 
@@ -382,7 +397,7 @@ const Photos = () => {
   return (
     <>
       <PageHeader title="Fotos"
-        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. As fotos ficam neste computador; só saem dele se a consulta ao Claude for ligada." />
+        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. As fotos ficam neste computador; só saem dele com a consulta ao Claude ou o envio ao painel ligados." />
 
       {photos.isLoading && <Loading />}
       {photos.error && <ErrorAlert error={photos.error} />}
@@ -412,7 +427,7 @@ const Photos = () => {
                       <TableCell>
                         {d.options ? d.cameraName ?? `Câmera ${d.options.cameraId}` : <span className="text-muted-foreground">não configurado</span>}
                         {d.options && <p className="text-xs text-muted-foreground">
-                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"} · {d.options.liveCheck ? "conferência ao vivo" : "sem conferência ao vivo"}{d.options.aiCheck ? " · Claude nas dúvidas" : ""}
+                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"} · {d.options.liveCheck ? "conferência ao vivo" : "sem conferência ao vivo"}{d.options.aiCheck ? " · Claude nas dúvidas" : ""}{d.options.cloudUpload ? " · fotos no painel" : ""}
                         </p>}
                       </TableCell>
                       <TableCell>
@@ -440,6 +455,11 @@ const Photos = () => {
                   ))}
                 </TableBody>
               </Table>
+            )}
+            {(data.upload.pending > 0 || data.upload.lastError) && (
+              <p className={`pt-3 text-sm ${data.upload.lastError ? "text-destructive" : "text-muted-foreground"}`}>
+                Fotos para o painel: {formatNumber(data.upload.pending)} permanência(s) aguardando envio.{data.upload.lastError ? ` ${data.upload.lastError}` : ""}
+              </p>
             )}
             {data.cameras.length === 0 && <p className="pt-3 text-sm text-muted-foreground">Cadastre a câmera da doca em Câmeras antes de configurar.</p>}
           </CardContent>

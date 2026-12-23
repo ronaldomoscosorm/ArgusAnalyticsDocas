@@ -21,11 +21,12 @@ const wrapper = ({ children }: { children: ReactNode }) => (
 const overview: PhotoOverview = {
   captureIntervalSeconds: 60, retentionDays: 30, storedPhotos: 6, storedBytes: 1_200_000, similarityThreshold: 0.68,
   ai: { hasKey: false, model: "claude-opus-5-6", callsToday: 0, maxCallsPerDay: 200, lastAnswerUtc: null, lastError: null },
+  upload: { pending: 2, lastUploadUtc: null, lastError: "Rode docs/fotos-permanencias.sql." },
   defaultRegion: { x: 0.48, y: 0.19, width: 0.27, height: 0.73 },
   cameras: [{ cameraId: 1, name: "Doca 5", host: "172.16.0.222" }],
   docks: [
     { dockCode: "D05", situation: "Amarelo", occupied: true, cameraName: "Doca 5", state: "Capturing",
-      options: { cameraId: 1, enabled: true, region: null, autoJoin: false, autoJoinThreshold: 0.85, liveCheck: false, aiCheck: false },
+      options: { cameraId: 1, enabled: true, region: null, autoJoin: false, autoJoinThreshold: 0.85, liveCheck: false, aiCheck: false, cloudUpload: false },
       currentStayStartUtc: "2026-12-21T12:30:00Z", currentPhotos: 4, lastCaptureUtc: "2026-12-21T12:33:00Z", lastError: null, nextAttemptUtc: null },
     { dockCode: "D06", situation: "Livre", occupied: false, options: null, cameraName: null, state: "Disabled",
       currentStayStartUtc: null, currentPhotos: 0, lastCaptureUtc: null, lastError: null, nextAttemptUtc: null },
@@ -111,10 +112,11 @@ describe("Fotos", () => {
     const dialog = await screen.findByRole("dialog");
     fireEvent.click(within(dialog).getByLabelText("Conferir por foto antes de liberar a doca"));
     fireEvent.click(within(dialog).getByLabelText(/Juntar os tempos automaticamente/));
+    fireEvent.click(within(dialog).getByLabelText("Enviar as fotos de entrada e saída para o painel"));
     fireEvent.change(within(dialog).getByLabelText("a partir da nota"), { target: { value: "0.9" } });
     fireEvent.click(within(dialog).getByRole("button", { name: "Salvar" }));
     await waitFor(() => expect(api.updatePhotos).toHaveBeenCalled());
-    expect(api.updatePhotos.mock.calls[0][0]).toEqual({ dockCode: "D05", cameraId: 1, enabled: true, region: null, autoJoin: true, autoJoinThreshold: 0.9, liveCheck: true, aiCheck: false });
+    expect(api.updatePhotos.mock.calls[0][0]).toEqual({ dockCode: "D05", cameraId: 1, enabled: true, region: null, autoJoin: true, autoJoinThreshold: 0.9, liveCheck: true, aiCheck: false, cloudUpload: true });
   });
 
   it("só libera a consulta ao Claude na doca depois de gravar a chave", async () => {
@@ -131,6 +133,11 @@ describe("Fotos", () => {
     expect(screen.getByLabelText("Chave da API")).toHaveValue("");
     fireEvent.click(screen.getByRole("button", { name: "Configurar a doca D05" }));
     expect(within(await screen.findByRole("dialog")).getByLabelText(/Consultar o Claude/)).toBeEnabled();
+  });
+
+  it("avisa quando as fotos não chegam ao painel", async () => {
+    render(<Photos />, { wrapper });
+    expect(await screen.findByText(/2 permanência\(s\) aguardando envio\. Rode docs\/fotos-permanencias\.sql\./)).toBeInTheDocument();
   });
 
   it("mostra a resposta do Claude na permanência", async () => {

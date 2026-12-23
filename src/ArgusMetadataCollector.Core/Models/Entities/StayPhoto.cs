@@ -30,6 +30,9 @@ public class DockPhotoSetting
     /// <summary>Consulta o Claude quando a comparação das fotos fica em dúvida. Envia o recorte da vaga para a Anthropic. Desligado por padrão.</summary>
     public bool AiCheck { get; set; }
 
+    /// <summary>Envia as fotos de entrada e saída ao Supabase, para o painel. Mostram placas e pessoas. Desligado por padrão.</summary>
+    public bool CloudUpload { get; set; }
+
     public DateTime UpdatedAtUtc { get; set; }
 }
 
@@ -149,6 +152,12 @@ public class StayPhotoSet
 
     public string? AiReason { get; set; }
 
+    /// <summary>As fotos ainda não foram enviadas ao Supabase.</summary>
+    public bool UploadPending { get; set; }
+
+    /// <summary>Quando as fotos foram enviadas ao Supabase; nulo se nunca foram.</summary>
+    public DateTime? UploadedAtUtc { get; set; }
+
     public List<StayPhoto> Photos { get; set; } = new();
 }
 
@@ -165,6 +174,12 @@ public enum StayPhotoKind
 
     /// <summary>Antes ou depois de um momento suspeito.</summary>
     Suspect,
+
+    /// <summary>Logo que a câmera deixou de detectar o caminhão: ele saindo. Não entra nas comparações, porque a vaga pode estar vazia.</summary>
+    Leaving,
+
+    /// <summary>Caminhão já parado, no começo da permanência.</summary>
+    Parked,
 }
 
 /// <summary>Uma foto JPEG, guardada em arquivo na pasta de fotos.</summary>

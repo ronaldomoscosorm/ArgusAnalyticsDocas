@@ -30,7 +30,7 @@ public static class ServiceCollectionExtensions
 {
     /// <summary>
     /// Registra banco SQLite, parser, importação, câmeras e sessões de coleta.
-    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c>, <c>RecordingTriggerWorker</c>, <c>StayPhotoWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
+    /// O host deve registrar um <see cref="ISecretProtector"/> e, no serviço, <c>CaptureSupervisor</c>, <c>RetentionWorker</c>, <c>DockAlertWorker</c>, <c>ReplicationWorker</c>, <c>OverlayWorker</c>, <c>SignalWorker</c>, <c>RecordingTriggerWorker</c>, <c>StayPhotoWorker</c>, <c>StayPhotoUploadWorker</c> e <c>PlateCaptureWorker</c> como hosted services.
     /// <c>baseDirectory</c> resolve <see cref="StorageSettings.DatabasePath"/> relativo.
     /// </summary>
     public static IServiceCollection AddCollectorCore(this IServiceCollection services, IConfiguration configuration, string baseDirectory)
@@ -102,6 +102,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Recording.RecordingTriggerRuntime>();
         services.AddScoped<Recording.IRecordingTriggerService, Recording.RecordingTriggerService>();
         services.AddSingleton<Photos.StayPhotoRuntime>();
+        services.AddScoped<Photos.StayPhotoUploader>();
         services.AddSingleton<Photos.IPhotoAi, Photos.ClaudePhotoAi>();
         services.AddScoped<Photos.IStayPhotoService, Photos.StayPhotoService>();
         services.AddSingleton<PlateTriggerState>();

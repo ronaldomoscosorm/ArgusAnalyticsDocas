@@ -8,8 +8,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 /// <param name="AutoJoin">Junta sozinho os casos de "provável mesmo caminhão" com nota de pelo menos <paramref name="AutoJoinThreshold"/>.</param>
 /// <param name="LiveCheck">Confere por foto se o caminhão continua na vaga antes de liberar a doca.</param>
 /// <param name="AiCheck">Consulta o Claude quando a comparação das fotos fica em dúvida.</param>
+/// <param name="CloudUpload">Envia as fotos de entrada e saída ao Supabase, para o painel.</param>
 public sealed record DockPhotoOptions(int CameraId, bool Enabled, PhotoRegion? Region = null, bool AutoJoin = false, double AutoJoinThreshold = 0.85,
-    bool LiveCheck = false, bool AiCheck = false);
+    bool LiveCheck = false, bool AiCheck = false, bool CloudUpload = false);
 
 /// <summary>O que o administrador decidiu sobre uma permanência.</summary>
 public enum StayDecisionAction
@@ -57,7 +58,12 @@ public sealed record PhotoCamera(int CameraId, string Name, string Host);
 /// <param name="StoredBytes">Espaço ocupado por elas.</param>
 /// <param name="SimilarityThreshold">Nota a partir da qual duas fotos mostram o mesmo caminhão.</param>
 public sealed record PhotoOverview(IReadOnlyList<DockPhotoView> Docks, IReadOnlyList<PhotoCamera> Cameras, int CaptureIntervalSeconds, int RetentionDays,
-    int StoredPhotos, long StoredBytes, double SimilarityThreshold, PhotoRegion DefaultRegion, PhotoAiView Ai);
+    int StoredPhotos, long StoredBytes, double SimilarityThreshold, PhotoRegion DefaultRegion, PhotoAiView Ai, PhotoUploadView Upload);
+
+/// <summary>Situação do envio das fotos ao Supabase.</summary>
+/// <param name="Pending">Permanências com fotos na fila.</param>
+/// <param name="LastError">Por que o último envio falhou; nulo se funcionou.</param>
+public sealed record PhotoUploadView(int Pending, DateTime? LastUploadUtc, string? LastError);
 
 /// <summary>Situação da consulta ao Claude.</summary>
 /// <param name="HasKey">Há chave da API gravada.</param>

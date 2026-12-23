@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.30** (23/12/2026, ramo `claude/foto-ao-vivo-1030`, que parte da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.32** (23/12/2026, ramo `claude/fotos-supabase-1031`, que parte da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -37,10 +37,12 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.29: "já estava na doca" só considera presenças curtas depois da saída do caminhão anterior.
     1.0.30: conferência por foto antes de liberar a doca, fotos de presença curta fora da permanência seguinte, relances seguidos ignorados e consulta
     opcional ao Claude nas fotos em dúvida.
+    1.0.31: até 4 fotos por permanência (entrando, parado no início, parado no fim e saindo) e envio opcional ao Supabase, para o painel com login.
+    1.0.32: ligar esse envio manda também as fotos já guardadas no computador.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) e 1.0.30 (`LivePhotoCheck`, `PhotoAi`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) e 1.0.32 (`PhotoUploadStored`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -77,6 +79,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `juntar-pedacos-90s.sql` | `org.v_stays_merged`: vazio de 60 a 90 s junta quando a anterior tem menos de 10 min e o conjunto tem parte de caminhão (`stay_rules.fragment_gap_seconds`) | **Aplicado** em 22/12/2026 |
 | `uniao-manual.sql` | `org.stay_joins`, `org.list_stays`, `org.join_stay`: união manual no SQL Editor | **Aplicado** em 22/12/2026 |
 | `decisoes-permanencias.sql` | `argus.stay_decisions`: decisões do Collector 1.0.28 (juntar / ajustar a entrada) aplicadas pela view | **Aplicado** em 22/12/2026 |
+| `fotos-permanencias.sql` | `argus.stay_photos` e `fotos_permanencia`: fotos do Collector 1.0.31 para o painel, só com login e acesso ao site, por 90 dias | **Aplicado** em 23/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -129,10 +132,25 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   com a vaga vazia, saem) e a de antes e a de depois de até 3 **momentos suspeitos**: vaga vazia por 20 s ou mais abaixo da tolerância,
   20 quedas ou mais em 5 min, ou 2 veículos na área. As demais fotos são apagadas.
 - Fotos só no computador do coletor, em `data/photos` (`Photos:Directory`), por 30 dias (`Photos:RetentionDays`), apagadas automaticamente.
-  Decisão por LGPD (placas e pessoas): não vão ao Supabase nem ao painel aberto; etapa 2 (painel com login) depende de nova aprovação.
+  Na 1.0.31 o usuário pediu para guardá-las também no Supabase (seção abaixo). Continuam fora do painel aberto (LGPD: placas e pessoas).
 - A seção `Photos` do `appsettings.json` é opcional: o pacote de atualização não traz o `appsettings.json`, e os padrões valem sem ela.
 - O usuário da câmera precisa do perfil **Visualizador** ou superior. **Não testado numa câmera real**; só com a câmera simulada dos testes
   (`StayPhotoTests`, 11 testes; `Photos.test.tsx`, 5 testes).
+
+## Fotos no Supabase para o painel (coletor 1.0.31)
+
+- Pedido do usuário (23/12/2026): ver no painel Doca o caminhão entrando e saindo, para tirar dúvidas. Opção por doca na tela **Fotos** (`CloudUpload`),
+  **desligada por padrão** (ligada pelo usuário em 23/12/2026). Desde a 1.0.32, ligar ou atualizar envia também as já guardadas (30 dias; desde
+  21/12), marcadas em `UploadedAtUtc`; as da 1.0.27, sem câmera gravada, usam o vínculo da doca. As antigas só têm entrada e última na vaga. Exige `docs/fotos-permanencias.sql`.
+- Tipos: `Entry` (entrando: a primeira, até 5 s depois de a câmera detectar), `Parked` (a primeira 15 s ou mais depois), `Exit` (última na vaga) e `Leaving`
+  (saindo: logo que a câmera deixa de detectar ou, se a foto confirmou o caminhão, a primeira que não o mostra mais). `Suspect` fica só no coletor.
+- `Leaving` não entra em nenhuma comparação (referência, mesmo caminhão, já estava, junção). Why: a vaga pode estar vazia ou o caminhão pela metade.
+- `StayPhotoUploadWorker` envia a cada 30 s, fora do ciclo das capturas. Why: internet lenta não pode atrasar a conferência ao vivo. Falha mantém a fila
+  (`UploadPending`) e aparece na tela **Fotos**.
+- As fotos ficam em `bytea` no próprio banco, não no Storage. Why: o coletor já tem a conexão da réplica e não precisa de outra chave. Cerca de 17 MB por dia
+  por doca, 1,5 GB em 90 dias.
+- `fotos_permanencia` exige `org.user_access` ao site. Não usar `org.visible_collectors()` ali: ela mostra o site do painel aberto a quem não tem acesso.
+- Testes contra Postgres: `ARGUS_TEST_PG_FOTOS` (banco com o script aplicado) e `ARGUS_TEST_PG` (outro banco: os testes apagam o esquema `argus`).
 
 ## Conferência por foto antes de liberar a doca (coletor 1.0.30)
 
@@ -313,8 +331,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 23/12/2026)
 
-- **Coletor 1.0.30 (ramo enviado, fora da `main`):** instalar o pacote de atualização de 23/12 às 06:41 (13,2 MB; o anterior, de 8,0 MB, não tem o Claude), gravar a
-  chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com a 1.0.29) só depois disso.
+- **Coletor 1.0.32 (inclui a 1.0.30 e a 1.0.31, todas fora da `main`):** instalar o pacote de atualização e conferir as fotos antigas no painel; gravar a
+  chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com as anteriores) só depois disso.
 
 **Coletor 1.0.28 (fotos e decisões)**
 - Instalar a 1.0.28 no coletor de teste (pacote de atualização em `publish/`, traz `SkiaSharp.dll` e `libSkiaSharp.dll`).

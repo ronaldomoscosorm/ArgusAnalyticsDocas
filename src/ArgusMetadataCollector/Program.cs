@@ -53,6 +53,7 @@ try
     builder.Services.AddHostedService<SignalWorker>();
     builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Recording.RecordingTriggerWorker>();
     builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Photos.StayPhotoWorker>();
+    builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Photos.StayPhotoUploadWorker>();
     builder.Services.AddHostedService<RMTecnologia.ArgusMetadataCollector.Core.Plates.PlateCaptureWorker>();
 
     var app = builder.Build();

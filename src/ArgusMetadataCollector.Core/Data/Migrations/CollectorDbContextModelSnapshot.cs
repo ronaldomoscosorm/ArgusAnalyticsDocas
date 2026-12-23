@@ -460,6 +460,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<int>("CameraId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("CloudUpload")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("DockCode")
                         .IsRequired()
                         .HasMaxLength(50)
@@ -1315,11 +1318,19 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<bool>("Suspect")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("UploadPending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("UploadedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DecisionPending");
 
                     b.HasIndex("FinalizedAtUtc");
+
+                    b.HasIndex("UploadPending");
 
                     b.HasIndex("DockCode", "StayStartUtc");
 

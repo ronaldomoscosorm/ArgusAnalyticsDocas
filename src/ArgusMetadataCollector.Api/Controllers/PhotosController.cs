@@ -47,7 +47,7 @@ tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `stor
         _logger.LogInformation("PUT /api/photos/docks/{Dock} | câmera={CameraId} ligado={Enabled} | TraceId={TraceId}",
             dockCode, request.CameraId, request.Enabled, CurrentTraceId);
         var region = PhotoRegion.From(request.RegionX, request.RegionY, request.RegionWidth, request.RegionHeight);
-        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled, region, request.AutoJoin, request.AutoJoinThreshold, request.LiveCheck, request.AiCheck),
+        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled, region, request.AutoJoin, request.AutoJoinThreshold, request.LiveCheck, request.AiCheck, request.CloudUpload),
                 cancellationToken),
             request.Enabled ? "Fotos da doca salvas." : "Fotos da doca desligadas."));
     }

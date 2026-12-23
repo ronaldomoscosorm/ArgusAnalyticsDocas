@@ -23,6 +23,9 @@ public class UpdateDockPhotoRequest
 
     /// <summary>Consulta o Claude nas dúvidas. Envia o recorte da vaga para a Anthropic; exige a chave gravada.</summary>
     public bool AiCheck { get; set; }
+
+    /// <summary>Envia as fotos de entrada e saída ao Supabase, para o painel.</summary>
+    public bool CloudUpload { get; set; }
 }
 
 public class PhotoAiKeyRequest

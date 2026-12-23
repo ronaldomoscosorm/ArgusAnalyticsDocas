@@ -426,7 +426,7 @@ export type RecordingOverview = {
 
 /** Fotos de conferência das permanências. */
 export type PhotoRegion = { x: number; y: number; width: number; height: number };
-export type DockPhotoOptions = { cameraId: number; enabled: boolean; region: PhotoRegion | null; autoJoin: boolean; autoJoinThreshold: number; liveCheck: boolean; aiCheck: boolean };
+export type DockPhotoOptions = { cameraId: number; enabled: boolean; region: PhotoRegion | null; autoJoin: boolean; autoJoinThreshold: number; liveCheck: boolean; aiCheck: boolean; cloudUpload: boolean };
 export type DockPhotoState = "Disabled" | "Idle" | "Capturing" | "Failed";
 export type DockPhotoView = {
   dockCode: string; situation: string; occupied: boolean; options: DockPhotoOptions | null; cameraName: string | null; state: DockPhotoState;
@@ -435,11 +435,12 @@ export type DockPhotoView = {
 export type PhotoOverview = {
   docks: DockPhotoView[]; cameras: { cameraId: number; name: string; host: string }[]; captureIntervalSeconds: number; retentionDays: number;
   storedPhotos: number; storedBytes: number; similarityThreshold: number; defaultRegion: PhotoRegion; ai: PhotoAiView;
+  upload: { pending: number; lastUploadUtc: string | null; lastError: string | null };
 };
 /** Consulta ao Claude nas dúvidas. */
 export type PhotoAiView = { hasKey: boolean; model: string; callsToday: number; maxCallsPerDay: number; lastAnswerUtc: string | null; lastError: string | null };
 export type PhotoAiVerdict = "Uncertain" | "SameTruck" | "DifferentTruck" | "EmptyBay";
-export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect";
+export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect" | "Leaving" | "Parked";
 export type StayPhotoView = { id: number; kind: StayPhotoKind; capturedAtUtc: string; note: string | null; bytes: number };
 export type StayDecision = "None" | "Joined" | "KeptSeparate" | "StartAdjusted" | "KeptStart";
 export type StayDecisionAction = "Join" | "KeepSeparate" | "AdjustStart" | "KeepStart" | "Undo";
