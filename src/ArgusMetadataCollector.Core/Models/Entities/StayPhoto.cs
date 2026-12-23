@@ -158,7 +158,63 @@ public class StayPhotoSet
     /// <summary>Quando as fotos foram enviadas ao Supabase; nulo se nunca foram.</summary>
     public DateTime? UploadedAtUtc { get; set; }
 
+    /// <summary>Os vazios desta permanência já foram conferidos. Falso nas permanências finalizadas antes da 1.0.34.</summary>
+    public bool SwapsChecked { get; set; }
+
+    public List<StaySwap> Swaps { get; set; } = new();
+
     public List<StayPhoto> Photos { get; set; } = new();
+}
+
+/// <summary>O que vale para um vazio em que o caminhão pode ter sido trocado.</summary>
+public enum StaySwapState
+{
+    /// <summary>Possível troca, sem decisão.</summary>
+    Open,
+
+    /// <summary>Dois caminhões: a permanência é separada neste vazio.</summary>
+    Split,
+
+    /// <summary>Mesmo caminhão: a permanência continua inteira.</summary>
+    Kept,
+}
+
+/// <summary>Vazio dentro de uma permanência em que um caminhão pode ter saído e outro entrado.</summary>
+public class StaySwap
+{
+    public int Id { get; set; }
+
+    public int StayPhotoSetId { get; set; }
+    public StayPhotoSet? Set { get; set; }
+
+    /// <summary>A vaga ficou vazia: saída do primeiro caminhão, se for separada.</summary>
+    public DateTime FromUtc { get; set; }
+
+    /// <summary>A vaga voltou a ser ocupada: entrada do segundo caminhão, se for separada.</summary>
+    public DateTime ToUtc { get; set; }
+
+    /// <summary>Texto do momento em <see cref="StayPhotoSet.Reasons"/>.</summary>
+    public string? Reason { get; set; }
+
+    public long? BeforePhotoId { get; set; }
+    public long? AfterPhotoId { get; set; }
+
+    /// <summary>Semelhança só de cor (0 a 1) entre as duas fotos; nula sem as duas fotos do caminhão parado.</summary>
+    public double? ColorScore { get; set; }
+
+    public StaySwapState State { get; set; }
+    public bool Automatic { get; set; }
+    public DateTime? DecidedAtUtc { get; set; }
+
+    /// <summary>A decisão ainda não foi gravada no Supabase.</summary>
+    public bool Pending { get; set; }
+
+    public string? Error { get; set; }
+
+    /// <summary>Resposta do Claude sobre as duas fotos; nula sem consulta.</summary>
+    public string? AiVerdict { get; set; }
+
+    public string? AiReason { get; set; }
 }
 
 public enum StayPhotoKind

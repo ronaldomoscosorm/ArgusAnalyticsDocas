@@ -40,6 +40,12 @@ public class StayDecisionRequest
     public RMTecnologia.ArgusMetadataCollector.Core.Photos.StayDecisionAction Action { get; set; }
 }
 
+public class StaySwapDecisionRequest
+{
+    /// <summary><c>Split</c>, <c>Keep</c> ou <c>Undo</c>.</summary>
+    public RMTecnologia.ArgusMetadataCollector.Core.Photos.StaySwapAction Action { get; set; }
+}
+
 public class StayPhotoFilterRequest
 {
     /// <summary>Doca (vazio = todas).</summary>

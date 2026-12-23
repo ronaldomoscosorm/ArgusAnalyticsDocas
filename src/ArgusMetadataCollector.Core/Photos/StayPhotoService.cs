@@ -231,7 +231,7 @@ public class StayPhotoService : IStayPhotoService
         switch ((query.Filter ?? (query.SuspectOnly ? "suspect" : "all")).ToLowerInvariant())
         {
             case "marked":
-                sets = sets.Where(s => s.Suspect || s.SameTruckScore != null || s.AlreadySinceUtc != null || s.Decision != StayDecision.None);
+                sets = sets.Where(s => s.Suspect || s.SameTruckScore != null || s.AlreadySinceUtc != null || s.Decision != StayDecision.None || s.Swaps.Any());
                 break;
             case "suspect":
                 sets = sets.Where(s => s.Suspect);
@@ -243,12 +243,12 @@ public class StayPhotoService : IStayPhotoService
                 sets = sets.Where(s => s.AlreadySinceUtc != null);
                 break;
             case "decided":
-                sets = sets.Where(s => s.Decision != StayDecision.None);
+                sets = sets.Where(s => s.Decision != StayDecision.None || s.Swaps.Any(w => w.State != StaySwapState.Open));
                 break;
         }
         var total = await sets.CountAsync(cancellationToken);
         var items = await sets.OrderByDescending(s => s.StayStartUtc).Skip((page - 1) * size).Take(size)
-            .Include(s => s.Photos).ToListAsync(cancellationToken);
+            .Include(s => s.Photos).Include(s => s.Swaps).ToListAsync(cancellationToken);
         var previousIds = items.Where(s => s.SameTruckSetId != null).Select(s => s.SameTruckSetId!.Value).Distinct().ToList();
         var lastPhotos = await _db.StayPhotos.AsNoTracking().Where(p => previousIds.Contains(p.StayPhotoSetId) && !Moments.Contains(p.Kind))
             .GroupBy(p => p.StayPhotoSetId).Select(g => new { SetId = g.Key, Id = g.OrderByDescending(p => p.CapturedAtUtc).Select(p => p.Id).First() })
@@ -263,7 +263,9 @@ public class StayPhotoService : IStayPhotoService
             s.Photos.OrderBy(p => p.CapturedAtUtc).Select(p => new StayPhotoView(p.Id, p.Kind, p.CapturedAtUtc, p.Note, p.Bytes)).ToList(),
             s.SameTruckScore, sameTruckPhotoId, s.PreviousEndUtc, s.AlreadySinceUtc, s.AlreadyScore, s.AlreadyPhotoId,
             s.Decision, s.DecisionAutomatic, s.DecidedAtUtc, s.DecisionPending, s.DecisionError,
-            s.FinalizedAtUtc is not null && s.StayCameraId is not null && s.Level is not null, s.AiVerdict, s.AiReason);
+            s.FinalizedAtUtc is not null && s.StayCameraId is not null && s.Level is not null, s.AiVerdict, s.AiReason,
+            s.Swaps.OrderBy(w => w.FromUtc).Select(w => new StaySwapView(w.Id, w.FromUtc, w.ToUtc, (w.ToUtc - w.FromUtc).TotalSeconds, w.ColorScore,
+                w.BeforePhotoId, w.AfterPhotoId, w.State, w.Automatic, w.DecidedAtUtc, w.Pending, w.Error, w.AiVerdict, w.AiReason)).ToList());
 
     /// <inheritdoc />
     public async Task<StayPhotoSetView> DecideAsync(int setId, StayDecisionAction action, CancellationToken cancellationToken = default)
@@ -312,9 +314,54 @@ public class StayPhotoService : IStayPhotoService
         {
             _runtime.Gate.Release();
         }
+        return await SyncAndViewAsync(setId, cancellationToken);
+    }
+
+    /// <inheritdoc />
+    public async Task<StayPhotoSetView> DecideSwapAsync(int setId, int swapId, StaySwapAction action, CancellationToken cancellationToken = default)
+    {
+        await _runtime.Gate.WaitAsync(cancellationToken);
+        try
+        {
+            var swap = await _db.StaySwaps.Include(w => w.Set).FirstOrDefaultAsync(w => w.Id == swapId && w.StayPhotoSetId == setId, cancellationToken)
+                ?? throw new KeyNotFoundException($"Possível troca {swapId} não encontrada na permanência {setId}.");
+            await SetSwapStateAsync(swap, action switch
+            {
+                StaySwapAction.Split => StaySwapState.Split,
+                StaySwapAction.Keep => StaySwapState.Kept,
+                _ => StaySwapState.Open,
+            }, automatic: false, cancellationToken);
+            await _db.SaveChangesAsync(cancellationToken);
+            _logger.LogInformation("Fotos da doca {Dock}: decisão {State} para o vazio de {From:o} a {To:o}", swap.Set!.DockCode, swap.State, swap.FromUtc, swap.ToUtc);
+        }
+        finally
+        {
+            _runtime.Gate.Release();
+        }
+        return await SyncAndViewAsync(setId, cancellationToken);
+    }
+
+    /// <summary>Muda a decisão de um vazio e põe na fila o que ela altera no Supabase: a decisão e as fotos de cada caminhão.</summary>
+    private async Task SetSwapStateAsync(StaySwap swap, StaySwapState state, bool automatic, CancellationToken cancellationToken)
+    {
+        var changesPanel = swap.State == StaySwapState.Split || state == StaySwapState.Split;
+        swap.State = state;
+        swap.Automatic = automatic;
+        swap.DecidedAtUtc = Now;
+        swap.Error = null;
+        if (!changesPanel)
+            return;
+        swap.Pending = true;
+        var set = swap.Set!;
+        if (set.Level is not null && await _db.DockPhotoSettings.AnyAsync(d => d.DockCode == set.DockCode && d.CloudUpload, cancellationToken))
+            set.UploadPending = true;
+    }
+
+    private async Task<StayPhotoSetView> SyncAndViewAsync(int setId, CancellationToken cancellationToken)
+    {
         _runtime.LastSyncAttemptUtc = null;
         await SyncPendingAsync(cancellationToken);
-        var saved = await _db.StayPhotoSets.AsNoTracking().Include(s => s.Photos).FirstAsync(s => s.Id == setId, cancellationToken);
+        var saved = await _db.StayPhotoSets.AsNoTracking().Include(s => s.Photos).Include(s => s.Swaps).FirstAsync(s => s.Id == setId, cancellationToken);
         var previousPhoto = saved.SameTruckSetId is { } prev
             ? await _db.StayPhotos.AsNoTracking().Where(p => p.StayPhotoSetId == prev && !Moments.Contains(p.Kind)).OrderByDescending(p => p.CapturedAtUtc).Select(p => (long?)p.Id)
                 .FirstOrDefaultAsync(cancellationToken)
@@ -339,15 +386,22 @@ public class StayPhotoService : IStayPhotoService
         if (_runtime.LastSyncAttemptUtc is { } last && now - last < TimeSpan.FromMinutes(1) && now >= last)
             return;
         var pending = await _db.StayPhotoSets.Where(s => s.DecisionPending).OrderBy(s => s.DecidedAtUtc).Take(50).ToListAsync(cancellationToken);
-        if (pending.Count == 0)
+        var swaps = await _db.StaySwaps.Include(w => w.Set).Where(w => w.Pending).OrderBy(w => w.DecidedAtUtc).Take(50).ToListAsync(cancellationToken);
+        if (pending.Count == 0 && swaps.Count == 0)
             return;
         _runtime.LastSyncAttemptUtc = now;
+        void Fail(string error)
+        {
+            foreach (var set in pending.Where(s => s.DecisionPending))
+                set.DecisionError = error;
+            foreach (var swap in swaps.Where(w => w.Pending))
+                swap.Error = error;
+        }
 
         var target = await _db.ReplicationTargets.AsNoTracking().FirstOrDefaultAsync(cancellationToken);
         if (target?.ProtectedConnectionString is null)
         {
-            foreach (var set in pending)
-                set.DecisionError = "Configure a conexão com o Supabase (menu Supabase): a decisão fica guardada e é enviada depois.";
+            Fail("Configure a conexão com o Supabase (menu Supabase): a decisão fica guardada e é enviada depois.");
             await _db.SaveChangesAsync(cancellationToken);
             return;
         }
@@ -381,7 +435,31 @@ public class StayPhotoService : IStayPhotoService
                 set.DecisionPending = false;
                 set.DecisionError = null;
             }
-            _logger.LogInformation("Fotos: {Count} decisão(ões) enviada(s) ao Supabase", pending.Count);
+            var sent = pending.Count;
+            var canSplit = swaps.Count > 0 && await store.CanSplitAsync(cancellationToken);
+            foreach (var swap in swaps)
+            {
+                var set = swap.Set!;
+                if (set.StayCameraId is not { } camera)
+                {
+                    swap.Pending = false;
+                    continue;
+                }
+                if (!canSplit && swap.State == StaySwapState.Split)
+                {
+                    swap.Error = "O Supabase ainda não aceita separar caminhões. Rode docs/separar-caminhoes.sql; a decisão é enviada depois.";
+                    continue;
+                }
+                // A chave é a entrada do segundo caminhão: cabe mais de uma separação por permanência.
+                await store.ApplyAsync(camera, set.DockCode, swap.ToUtc, swap.State != StaySwapState.Split ? null
+                    : new RemoteStayDecision(camera, set.DockCode, swap.ToUtc, "split", swap.FromUtc, swap.ToUtc, swap.Automatic, swap.ColorScore,
+                        swap.DecidedAtUtc ?? now), cancellationToken);
+                swap.Pending = false;
+                swap.Error = null;
+                sent++;
+            }
+            if (sent > 0)
+                _logger.LogInformation("Fotos: {Count} decisão(ões) enviada(s) ao Supabase", sent);
         }
         catch (Exception ex) when (ex is BusinessRuleException or Npgsql.NpgsqlException or TimeoutException or System.Security.Authentication.AuthenticationException
                                        or System.Net.Sockets.SocketException or IOException
@@ -390,8 +468,7 @@ public class StayPhotoService : IStayPhotoService
             var message = ex is BusinessRuleException ? ex.Message : "Não foi possível falar com o Supabase: " + PostgresTarget.Sanitize(ex.Message, connectionString);
             if (message.Length > 500)
                 message = message[..500];
-            foreach (var set in pending.Where(s => s.DecisionPending))
-                set.DecisionError = message;
+            Fail(message);
             _logger.LogWarning("Fotos: decisões não enviadas ao Supabase em {Target}: {Error}", target.DisplayTarget, message);
         }
         await _db.SaveChangesAsync(cancellationToken);
@@ -413,6 +490,8 @@ public class StayPhotoService : IStayPhotoService
             await CaptureAsync(cancellationToken);
             await FinalizeClosedAsync(cancellationToken);
             await ApplyReviewsAsync(cancellationToken);
+            await ApplySwapReviewsAsync(cancellationToken);
+            await FindOlderSwapsAsync(cancellationToken);
             await SyncPendingAsync(cancellationToken);
             await CleanupAsync(cancellationToken);
         }
@@ -908,6 +987,7 @@ public class StayPhotoService : IStayPhotoService
 
         DockStay? stay = null;
         IReadOnlyList<StaySuspicion> suspicions = Array.Empty<StaySuspicion>();
+        IReadOnlyList<(StaySwap Swap, Task<PhotoAiAnswer> Answer)> questions = Array.Empty<(StaySwap, Task<PhotoAiAnswer>)>();
         if (analyze)
         {
             var report = await _stays.ComputeAsync(new DockStayQuery(null, set.DockCode, set.StayStartUtc.AddMinutes(-15),
@@ -926,15 +1006,7 @@ public class StayPhotoService : IStayPhotoService
             var samples = (await _stays.LoadSamplesAsync(new DockStayQuery(stay.CameraId, set.DockCode, start, end.AddSeconds(1)), cancellationToken: cancellationToken))
                 .SelectMany(d => d.Samples);
             suspicions = StayPhotoAnalyzer.FindSuspicions(samples, start, end, _settings);
-            // A foto confere o momento suspeito: com o mesmo caminhão antes e depois, não é troca.
-            var region = await RegionAsync(set.DockCode, cancellationToken);
-            var ordered = set.Photos.OrderBy(p => p.CapturedAtUtc).ToList();
-            suspicions = suspicions.Where(m =>
-            {
-                var before = ordered.LastOrDefault(p => p.CapturedAtUtc <= m.FromUtc);
-                var after = ordered.FirstOrDefault(p => p.CapturedAtUtc >= m.ToUtc && p.CapturedAtUtc <= end);
-                return before is null || after is null || !(ScoreFiles(before.FileName, after.FileName, region) >= Threshold);
-            }).ToList();
+            (suspicions, questions) = await CheckMomentsAsync(set, suspicions, start, end, cancellationToken);
         }
 
         var choices = StayPhotoAnalyzer.Choose(set.Photos.Select(p => new PhotoMoment(p.Id, p.CapturedAtUtc)), start, end, suspicions)
@@ -992,17 +1064,183 @@ public class StayPhotoService : IStayPhotoService
         if (set.Reasons?.Length > 2000)
             set.Reasons = set.Reasons[..2000];
         set.FinalizedAtUtc = now;
+        set.SwapsChecked = true;
         set.UploadPending = stay is not null && await _db.DockPhotoSettings.AnyAsync(d => d.DockCode == set.DockCode && d.CloudUpload, cancellationToken);
         if (stay is not null)
             await MarkAsync(set, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
+        foreach (var (swap, answer) in questions)
+            _runtime.SwapReviews[swap.Id] = answer;
         _logger.LogInformation("Fotos da doca {Dock}: permanência de {Start:o} com {Photos} foto(s) guardada(s){Suspect}{Marks}",
             set.DockCode, start, set.Photos.Count, set.Suspect ? $", {suspicions.Count} momento(s) suspeito(s)" : string.Empty,
             (set.SameTruckScore is { } same ? $", provável mesmo caminhão da anterior (nota {same:0.00})" : string.Empty)
             + (set.AlreadySinceUtc is { } since ? $", caminhão já estava na doca às {since:o}" : string.Empty)
-            + (set.DecisionAutomatic ? ", tempos juntados automaticamente" : string.Empty));
-        if (set.DecisionPending)
+            + (set.DecisionAutomatic ? ", tempos juntados automaticamente" : string.Empty)
+            + string.Concat(set.Swaps.Where(w => w.State == StaySwapState.Split)
+                .Select(w => $", outro caminhão a partir de {w.ToUtc:o} (cor {w.ColorScore:0.00}): permanência separada")));
+        if (set.DecisionPending || set.Swaps.Any(w => w.Pending))
             await SyncPendingAsync(cancellationToken);
+    }
+
+    /// <summary>
+    /// Confere pelas fotos cada momento suspeito. Com o mesmo caminhão antes e depois, não é troca. Nos vazios longos, compara o caminhão parado dos
+    /// dois lados: cor bem diferente separa a permanência; em dúvida, pergunta ao Claude, se ligado na doca; o resto fica para o administrador.
+    /// </summary>
+    private async Task<(IReadOnlyList<StaySuspicion>, IReadOnlyList<(StaySwap, Task<PhotoAiAnswer>)>)> CheckMomentsAsync(StayPhotoSet set,
+        IReadOnlyList<StaySuspicion> found, DateTime start, DateTime end, CancellationToken cancellationToken)
+    {
+        var region = await RegionAsync(set.DockCode, cancellationToken);
+        var aiCheck = await _db.DockPhotoSettings.AnyAsync(d => d.DockCode == set.DockCode && d.AiCheck, cancellationToken);
+        var ordered = set.Photos.Where(p => p.CapturedAtUtc <= end).OrderBy(p => p.CapturedAtUtc).ToList();
+        var bytes = new Dictionary<long, byte[]?>();
+        byte[]? Read(StayPhoto photo)
+        {
+            if (!bytes.TryGetValue(photo.Id, out var data))
+                bytes[photo.Id] = data = _store.FullPath(photo.FileName) is { } path && File.Exists(path) ? File.ReadAllBytes(path) : null;
+            return data;
+        }
+
+        // A foto mais perto do vazio que tem outra parecida, 15 s ou mais distante, do mesmo lado: o caminhão parado, e não entrando ou saindo.
+        StayPhoto? Parked(IEnumerable<StayPhoto> nearestFirst)
+        {
+            var side = nearestFirst.Take(6).Where(p => Read(p) is not null).ToList();
+            for (var i = 0; i < side.Count; i++)
+                for (var j = i + 1; j < side.Count; j++)
+                    if ((side[i].CapturedAtUtc - side[j].CapturedAtUtc).Duration() >= TimeSpan.FromSeconds(15)
+                        && StayPhotoSimilarity.Score(Read(side[i])!, Read(side[j])!, region) >= LiveThreshold
+                        && StayPhotoSimilarity.ColorScore(Read(side[i])!, Read(side[j])!, region) >= _settings.SwapColorThreshold)
+                        return side[i];
+            return null;
+        }
+
+        var gaps = await ExactGapsAsync(set.DockCode, found, cancellationToken);
+        var kept = new List<StaySuspicion>();
+        var questions = new List<(StaySwap, Task<PhotoAiAnswer>)>();
+        for (var i = 0; i < found.Count; i++)
+        {
+            var moment = found[i];
+            if (gaps[i] is not { } gap)
+            {
+                var last = ordered.LastOrDefault(p => p.CapturedAtUtc <= moment.FromUtc);
+                var next = ordered.FirstOrDefault(p => p.CapturedAtUtc >= moment.ToUtc);
+                if (last is null || next is null || !(ScoreFiles(last.FileName, next.FileName, region) >= Threshold))
+                    kept.Add(moment);
+                continue;
+            }
+
+            var from = gaps.Take(i).Where(g => g is not null).Select(g => g!.Value.To).DefaultIfEmpty(start).Max();
+            var to = gaps.Skip(i + 1).Where(g => g is not null).Select(g => g!.Value.From).DefaultIfEmpty(end).Min();
+            var earlier = ordered.Where(p => p.CapturedAtUtc >= from && p.CapturedAtUtc <= gap.From).Reverse().ToList();
+            var later = ordered.Where(p => p.CapturedAtUtc >= gap.To && p.CapturedAtUtc <= to).ToList();
+            var parkedBefore = Parked(earlier);
+            var parkedAfter = Parked(later);
+            var before = parkedBefore ?? earlier.FirstOrDefault();
+            var after = parkedAfter ?? later.FirstOrDefault();
+            var score = before is null || after is null ? null : ScoreFiles(before.FileName, after.FileName, region);
+            var swap = new StaySwap { Set = set, FromUtc = gap.From, ToUtc = gap.To, Reason = moment.Describe(), BeforePhotoId = before?.Id, AfterPhotoId = after?.Id };
+            Task<PhotoAiAnswer>? answer = null;
+            if (parkedBefore is not null && parkedAfter is not null && score is not null)
+            {
+                var color = StayPhotoSimilarity.ColorScore(Read(parkedBefore)!, Read(parkedAfter)!, region);
+                swap.ColorScore = color is { } c ? Math.Round(c, 3) : null;
+                if (color < _settings.SwapColorThreshold && score < Threshold)
+                    await SetSwapStateAsync(swap, StaySwapState.Split, automatic: true, cancellationToken);
+                else if (aiCheck && score < LiveThreshold)
+                    answer = (await AskAsync(Read(parkedBefore)!, Read(parkedAfter)!, region, cancellationToken))?.Answer;
+            }
+            if (score >= Threshold && answer is null)
+                continue;
+            set.Swaps.Add(swap);
+            if (answer is not null)
+                questions.Add((swap, answer));
+            kept.Add(moment with { BeforePhotoId = before?.Id, AfterPhotoId = after?.Id });
+        }
+        return (kept, questions);
+    }
+
+    /// <summary>
+    /// Início e fim do maior vazio de cada momento; nulo quando o momento não tem vazio longo. Uma foto que confirmou o caminhão no meio do vazio
+    /// (conferência ao vivo) adia o início: até ali, o primeiro caminhão ainda estava na vaga.
+    /// </summary>
+    private async Task<IReadOnlyList<(DateTime From, DateTime To)?>> ExactGapsAsync(string dockCode, IReadOnlyList<StaySuspicion> moments,
+        CancellationToken cancellationToken)
+    {
+        var gaps = new List<(DateTime From, DateTime To)?>();
+        foreach (var moment in moments)
+        {
+            if (moment is not { GapFromUtc: { } from, GapToUtc: { } to })
+            {
+                gaps.Add(null);
+                continue;
+            }
+            var proof = await _db.DockPresenceProofs.AsNoTracking().Where(p => p.DockCode == dockCode && p.AtUtc > from && p.AtUtc < to)
+                .MaxAsync(p => (DateTime?)p.AtUtc, cancellationToken);
+            if (proof is { } seen)
+                from = seen;
+            gaps.Add((to - from).TotalSeconds >= Math.Max(1, _settings.SuspectGapSeconds) ? (from, to) : null);
+        }
+        return gaps;
+    }
+
+    /// <summary>Aplica as respostas do Claude sobre possíveis trocas: outro caminhão separa, o mesmo tira a marcação, e na dúvida fica para o administrador.</summary>
+    private async Task ApplySwapReviewsAsync(CancellationToken cancellationToken)
+    {
+        foreach (var (swapId, task) in _runtime.SwapReviews.Where(r => r.Value.IsCompleted).ToList())
+        {
+            _runtime.SwapReviews.TryRemove(swapId, out _);
+            var answer = Note(await task);
+            var swap = await _db.StaySwaps.Include(w => w.Set).ThenInclude(s => s!.Swaps).FirstOrDefaultAsync(w => w.Id == swapId, cancellationToken);
+            if (swap?.Set is not { } set)
+                continue;
+            _logger.LogInformation("Fotos da doca {Dock}: vazio de {From:o} a {To:o} (cor {Color:0.00}), o Claude respondeu {Verdict}: {Reason}",
+                set.DockCode, swap.FromUtc, swap.ToUtc, swap.ColorScore, answer.Verdict, answer.Reason ?? answer.Error);
+            if (answer.Error is not null)
+                continue;
+            swap.AiVerdict = answer.Verdict.ToString();
+            swap.AiReason = answer.Reason;
+            if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.DifferentTruck)
+                await SetSwapStateAsync(swap, StaySwapState.Split, automatic: true, cancellationToken);
+            else if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.SameTruck)
+            {
+                var reasons = (set.Reasons ?? string.Empty).Split('\n', StringSplitOptions.RemoveEmptyEntries).Where(r => r != swap.Reason).ToList();
+                set.Reasons = reasons.Count == 0 ? null : string.Join('\n', reasons);
+                set.Suspect = reasons.Count > 0;
+                set.Swaps.Remove(swap);
+                _db.StaySwaps.Remove(swap);
+            }
+            await _db.SaveChangesAsync(cancellationToken);
+        }
+    }
+
+    /// <summary>
+    /// Permanências marcadas antes da 1.0.34: acha o vazio exato, para o administrador poder separar. Nunca separa sozinho, porque das fotos do
+    /// caminhão parado só ficou uma de cada lado.
+    /// </summary>
+    private async Task FindOlderSwapsAsync(CancellationToken cancellationToken)
+    {
+        var sets = await _db.StayPhotoSets.Include(s => s.Photos).Include(s => s.Swaps)
+            .Where(s => !s.SwapsChecked && s.Suspect && s.FinalizedAtUtc != null && s.Level != null && s.StayEndUtc != null)
+            .OrderByDescending(s => s.StayStartUtc).Take(3).ToListAsync(cancellationToken);
+        foreach (var set in sets)
+        {
+            var end = set.StayEndUtc!.Value;
+            var samples = (await _stays.LoadSamplesAsync(new DockStayQuery(set.StayCameraId, set.DockCode, set.StayStartUtc, end.AddSeconds(1)),
+                cancellationToken: cancellationToken)).SelectMany(d => d.Samples);
+            var reasons = (set.Reasons ?? string.Empty).Split('\n');
+            var moments = StayPhotoAnalyzer.FindSuspicions(samples, set.StayStartUtc, end, _settings).Where(m => reasons.Contains(m.Describe())).ToList();
+            var gaps = await ExactGapsAsync(set.DockCode, moments, cancellationToken);
+            var photos = set.Photos.Where(p => !Moments.Contains(p.Kind)).OrderBy(p => p.CapturedAtUtc).ToList();
+            for (var i = 0; i < moments.Count; i++)
+                if (gaps[i] is { } gap)
+                    set.Swaps.Add(new StaySwap
+                    {
+                        FromUtc = gap.From, ToUtc = gap.To, Reason = moments[i].Describe(),
+                        BeforePhotoId = photos.LastOrDefault(p => p.CapturedAtUtc <= gap.From)?.Id,
+                        AfterPhotoId = photos.FirstOrDefault(p => p.CapturedAtUtc >= gap.To)?.Id,
+                    });
+            set.SwapsChecked = true;
+            await _db.SaveChangesAsync(cancellationToken);
+        }
     }
 
     private double Threshold => Math.Clamp(_settings.SimilarityThreshold, 0.05, 0.99);

@@ -35,6 +35,29 @@ public sealed class StayPhotoUploader
         return chosen.Where(c => c.Photo is not null).Select(c => (c.Name, c.Photo!));
     }
 
+    /// <summary>
+    /// Um trecho por caminhão, com as fotos de cada um: sem separação, a permanência inteira. Na separação, a foto de antes do vazio é a última do
+    /// primeiro caminhão e a de depois é a entrada do segundo.
+    /// </summary>
+    internal static IReadOnlyList<(DateTime Start, DateTime End, IReadOnlyList<(string Name, StayPhoto Photo)> Photos)> PiecesOf(StayPhotoSet set, DateTime end)
+    {
+        var all = ForPanel(set.Photos).ToList();
+        var pieces = new List<(DateTime, DateTime, IReadOnlyList<(string, StayPhoto)>)>();
+        var start = set.StayStartUtc;
+        var current = all.Where(p => p.Name is "entry" or "parked").ToList();
+        foreach (var swap in set.Swaps.Where(w => w.State == StaySwapState.Split).OrderBy(w => w.FromUtc))
+        {
+            if (set.Photos.FirstOrDefault(p => p.Id == swap.BeforePhotoId) is { } before && current.All(c => c.Photo.Id != before.Id))
+                current.Add(("exit", before));
+            pieces.Add((start, swap.FromUtc, current));
+            start = swap.ToUtc;
+            current = set.Photos.Where(p => p.Id == swap.AfterPhotoId).Select(p => ("entry", p)).ToList();
+        }
+        current.AddRange(all.Where(p => p.Name is "exit" or "leaving" && current.All(c => c.Photo.Id != p.Photo.Id)));
+        pieces.Add((start, end, current));
+        return pieces;
+    }
+
     private readonly CollectorDbContext _db;
     private readonly StayPhotoStore _store;
     private readonly StayPhotoRuntime _runtime;
@@ -61,7 +84,7 @@ public sealed class StayPhotoUploader
         // Envio desligado na doca depois de a permanência entrar na fila: não vai mais.
         await _db.StayPhotoSets.Where(s => s.UploadPending && !_db.DockPhotoSettings.Any(d => d.DockCode == s.DockCode && d.CloudUpload))
             .ExecuteUpdateAsync(u => u.SetProperty(s => s.UploadPending, false), cancellationToken);
-        var pending = await _db.StayPhotoSets.AsNoTracking().Include(s => s.Photos).Where(s => s.UploadPending && s.FinalizedAtUtc != null)
+        var pending = await _db.StayPhotoSets.AsNoTracking().Include(s => s.Photos).Include(s => s.Swaps).Where(s => s.UploadPending && s.FinalizedAtUtc != null)
             .OrderBy(s => s.StayStartUtc).Take(20).ToListAsync(cancellationToken);
         if (pending.Count == 0)
             return;
@@ -115,7 +138,12 @@ public sealed class StayPhotoUploader
         if (set.StayEndUtc is not { } end || (set.StayCameraId ?? await MappedCameraAsync(set, cancellationToken)) is not { } camera)
             return 0;
         var sent = 0;
-        foreach (var (name, photo) in ForPanel(set.Photos))
+        await using var connection = await dataSource.OpenConnectionAsync(cancellationToken);
+        await using var transaction = await connection.BeginTransactionAsync(cancellationToken);
+        var pieces = PiecesOf(set, end);
+        if (set.UploadedAtUtc is not null)
+            await ClearOldPiecesAsync(connection, transaction, collectorId, camera, set, end, pieces, cancellationToken);
+        foreach (var (pieceStart, pieceEnd, name, photo) in pieces.SelectMany(p => p.Photos.Select(x => (p.Start, p.End, x.Name, x.Photo))))
         {
             // Apagada pelo prazo ou à mão antes do envio: segue com as outras.
             if (_store.FullPath(photo.FileName) is not { } path || !File.Exists(path))
@@ -126,24 +154,53 @@ public sealed class StayPhotoUploader
                 _logger.LogWarning("Fotos: {File} vazia ou grande demais; não vai ao Supabase", photo.FileName);
                 continue;
             }
-            await using var command = dataSource.CreateCommand("""
+            await using var command = new NpgsqlCommand("""
                 insert into argus.stay_photos (collector_id, camera_id, dock_code, stay_start_utc, stay_end_utc, kind, captured_at_utc, jpeg)
                 values (@c, @camera, @dock, @start, @end, @kind, @at, @jpeg)
                 on conflict (collector_id, camera_id, dock_code, stay_start_utc, kind) do update
                   set stay_end_utc = excluded.stay_end_utc, captured_at_utc = excluded.captured_at_utc, jpeg = excluded.jpeg, uploaded_at_utc = now()
-                """);
+                """, connection, transaction);
             command.Parameters.Add(new NpgsqlParameter("c", NpgsqlDbType.Uuid) { Value = collectorId });
             command.Parameters.Add(new NpgsqlParameter<int>("camera", camera));
             command.Parameters.Add(new NpgsqlParameter<string>("dock", set.DockCode));
-            command.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = Utc(set.StayStartUtc) });
-            command.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = Utc(end) });
+            command.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = Utc(pieceStart) });
+            command.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = Utc(pieceEnd) });
             command.Parameters.Add(new NpgsqlParameter<string>("kind", name));
             command.Parameters.Add(new NpgsqlParameter("at", NpgsqlDbType.TimestampTz) { Value = Utc(photo.CapturedAtUtc) });
             command.Parameters.Add(new NpgsqlParameter("jpeg", NpgsqlDbType.Bytea) { Value = await File.ReadAllBytesAsync(path, cancellationToken) });
             await command.ExecuteNonQueryAsync(cancellationToken);
             sent++;
         }
+        await transaction.CommitAsync(cancellationToken);
         return sent;
+    }
+
+    /// <summary>
+    /// Fotos já enviadas desta permanência, antes de ela ser separada ou de a separação ser desfeita: acerta o fim de cada trecho e apaga as que não
+    /// são mais de nenhum. Uma foto que ainda vale fica, mesmo que o arquivo local já tenha sido apagado.
+    /// </summary>
+    private static async Task ClearOldPiecesAsync(NpgsqlConnection connection, NpgsqlTransaction transaction, Guid collectorId, int camera, StayPhotoSet set,
+        DateTime end, IReadOnlyList<(DateTime Start, DateTime End, IReadOnlyList<(string Name, StayPhoto Photo)> Photos)> pieces, CancellationToken cancellationToken)
+    {
+        var keep = pieces.SelectMany(p => p.Photos.Select(x => (p.Start, p.End, x.Name))).ToList();
+        await using var command = new NpgsqlCommand("""
+            with keep as (select * from unnest(@starts, @ends, @kinds) as k(stay_start_utc, stay_end_utc, kind)),
+            gone as (
+              delete from argus.stay_photos p
+              where p.collector_id = @c and p.camera_id = @camera and p.dock_code = @dock and p.stay_start_utc >= @start and p.stay_start_utc < @end
+                and not exists (select 1 from keep k where k.stay_start_utc = p.stay_start_utc and k.kind = p.kind))
+            update argus.stay_photos p set stay_end_utc = k.stay_end_utc from keep k
+            where p.collector_id = @c and p.camera_id = @camera and p.dock_code = @dock and p.stay_start_utc = k.stay_start_utc and p.kind = k.kind
+            """, connection, transaction);
+        command.Parameters.Add(new NpgsqlParameter("c", NpgsqlDbType.Uuid) { Value = collectorId });
+        command.Parameters.Add(new NpgsqlParameter<int>("camera", camera));
+        command.Parameters.Add(new NpgsqlParameter<string>("dock", set.DockCode));
+        command.Parameters.Add(new NpgsqlParameter("start", NpgsqlDbType.TimestampTz) { Value = Utc(set.StayStartUtc) });
+        command.Parameters.Add(new NpgsqlParameter("end", NpgsqlDbType.TimestampTz) { Value = Utc(end) });
+        command.Parameters.Add(new NpgsqlParameter("starts", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = keep.Select(k => Utc(k.Start)).ToArray() });
+        command.Parameters.Add(new NpgsqlParameter("ends", NpgsqlDbType.Array | NpgsqlDbType.TimestampTz) { Value = keep.Select(k => Utc(k.End)).ToArray() });
+        command.Parameters.Add(new NpgsqlParameter("kinds", NpgsqlDbType.Array | NpgsqlDbType.Text) { Value = keep.Select(k => k.Name).ToArray() });
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>A 1.0.27 não gravava a câmera da permanência: vale a do vínculo da doca na hora da entrada.</summary>

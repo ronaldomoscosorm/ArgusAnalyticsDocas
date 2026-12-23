@@ -1,6 +1,6 @@
 import { ApiError, apiGet, apiSend, apiUpload, buildUrl } from "@/lib/apiClient";
 import type {
-  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, RecordingOverview, RecordingTriggerOptions, DockPhotoOptions, PhotoOverview, StayPhotoFilters, StayPhotoPage, StayDecisionAction, StayPhotoSetView, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
+  AnalyticsFilters, AnalyticsReport, Camera, DetectionQualityReport, QualityFilters, CameraTest, ConfigurationImport, DockInfo, DockMapping, DockNotification, NotificationChannel, NotificationRecipient, OverlayOptions, OverlayOverview, OverlayRule, OverlayCounter, PlateDockLink, PlateReadFilters, PlateReadPage, RecordingOverview, RecordingTriggerOptions, DockPhotoOptions, PhotoOverview, StayPhotoFilters, StayPhotoPage, StayDecisionAction, StaySwapAction, StayPhotoSetView, ReplicationStatus, ShiftConfigVersion, ShiftConfigView, ShiftDefinition, ShiftOverride, SignalOptions, SignalOverview, DockStayFilters, DockStayReport, KnownScenario, EventDeclarationSet, EventDiscoveryResult, TopicFilterCheck, EventFilters, ExportFormat, ExportSummary, Health, Incident, MetadataEvent, Page,
   RetentionPreview, Segment, Session, StartSessionRequest, Storage, XmlImport,
 } from "@/lib/types";
 
@@ -67,6 +67,8 @@ export const collectorApi = {
     })),
   decideStay: ({ setId, action }: { setId: number; action: StayDecisionAction }) =>
     data(apiSend<StayPhotoSetView>("POST", `/api/photos/stays/${setId}/decision`, { action })),
+  decideSwap: ({ setId, swapId, action }: { setId: number; swapId: number; action: StaySwapAction }) =>
+    data(apiSend<StayPhotoSetView>("POST", `/api/photos/stays/${setId}/swaps/${swapId}/decision`, { action })),
   removePhotos: (dockCode: string) => data(apiSend<PhotoOverview>("DELETE", `/api/photos/docks/${encodeURIComponent(dockCode)}`)),
   setPhotoAiKey: (apiKey: string) => data(apiSend<PhotoOverview>("PUT", "/api/photos/ai/key", { apiKey })),
   removePhotoAiKey: () => data(apiSend<PhotoOverview>("DELETE", "/api/photos/ai/key")),

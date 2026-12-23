@@ -23,7 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
+- **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência. Nenhuma separação automática em caso real até a instalação.
+- **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -40,10 +41,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.31: até 4 fotos por permanência (entrando, parado no início, parado no fim e saindo) e envio opcional ao Supabase, para o painel com login.
     1.0.32: ligar esse envio manda também as fotos já guardadas no computador.
     1.0.33: foto de chegada sem esperar os 30 s da faixa Amarelo e foto de até uns 15 s antes da saída.
+    1.0.34: separação de dois caminhões numa mesma permanência, pela cor, pelo Claude ou pelo botão **Separar**.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) e 1.0.32 (`PhotoUploadStored`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) 1.0.32 (`PhotoUploadStored`) e 1.0.34 (`StaySwaps`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -82,6 +84,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `decisoes-permanencias.sql` | `argus.stay_decisions`: decisões do Collector 1.0.28 (juntar / ajustar a entrada) aplicadas pela view | **Aplicado** em 22/12/2026 |
 | `fotos-permanencias.sql` | `argus.stay_photos` e `fotos_permanencia`: fotos do Collector 1.0.31 para o painel, só com login e acesso ao site, por 90 dias | **Aplicado** em 23/12/2026 |
 | `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Aplicado** em 23/12/2026 |
+| `separar-caminhoes.sql` | Aceita `kind = 'split'` em `argus.stay_decisions` e corta a permanência em `org.v_stays_merged` (Collector 1.0.34) | Aplicado em 23/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -138,6 +141,22 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - A seção `Photos` do `appsettings.json` é opcional: o pacote de atualização não traz o `appsettings.json`, e os padrões valem sem ela.
 - O usuário da câmera precisa do perfil **Visualizador** ou superior. **Não testado numa câmera real**; só com a câmera simulada dos testes
   (`StayPhotoTests`, 11 testes; `Photos.test.tsx`, 5 testes).
+
+## Separar dois caminhões da mesma permanência (coletor 1.0.34)
+
+- Caso que motivou: D05 em 23/12/2026, 15:34:57 a 16:55:51. Saiu um caminhão branco e entrou um amarelo com a vaga vazia por 56 s, abaixo da
+  tolerância de 60 s. Baixar a tolerância não serve: metade das permanências da D05 tem vazio de 20 s ou mais, muitas do mesmo caminhão.
+- Na finalização, para cada vazio de `Photos:SuspectGapSeconds` (20 s) ou mais, compara o caminhão **parado** de antes e de depois (foto com outra
+  parecida, 15 s ou mais distante, do mesmo lado). Cor abaixo de `Photos:SwapColorThreshold` (0,70; 0 desliga) e nota abaixo de 0,68: separa sozinho.
+  Senão, com o Claude ligado e nota abaixo de 0,85, pergunta: outro caminhão separa, o mesmo tira a marcação. O resto fica para o administrador.
+- Limite de cor medido na D05: mesmo caminhão 0,75 a 0,96; branco e amarelo 0,61 a 0,66 (um só caso); dois brancos diferentes 0,77 a 0,91. **A cor não
+  distingue dois caminhões brancos**: para isso, Claude ou o botão. Acompanhar o limite nos primeiros dias.
+- `StaySwaps` guarda o vazio exato, as fotos, a decisão e a resposta do Claude. As permanências marcadas antes da 1.0.34 ganham o botão, sem separar sozinhas.
+- No Supabase: `argus.stay_decisions` com `kind = 'split'`; `stay_start_utc` = `new_start_utc` = entrada do segundo, `previous_end_utc` = saída do
+  primeiro. O coletor só envia se a restrição da tabela aceitar `split`; sem o script, a decisão fica pendente com aviso.
+- Depois de `separar-caminhoes.sql`, **não rodar** `decisoes-permanencias.sql`, `uniao-manual.sql` nem `juntar-pedacos-90s.sql`: a view perde a separação.
+- As fotos são reenviadas por caminhão (`StayPhotoUploader.PiecesOf`): a de antes do vazio é a última do primeiro, e a de depois, a entrada do segundo.
+- Os dados do coletor e o tempo real (sinalizador e overlay) não mudam: a separação vale no painel depois que a permanência termina.
 
 ## Fotos no Supabase para o painel (coletor 1.0.31)
 

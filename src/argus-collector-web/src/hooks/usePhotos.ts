@@ -52,5 +52,15 @@ export const usePhotoActions = () => {
       },
       onError,
     }),
+    decideSwap: useMutation({
+      mutationFn: collectorApi.decideSwap,
+      onSuccess: (r, v) => {
+        qc.invalidateQueries({ queryKey: ["photos", "stays"] });
+        const swap = r.swaps.find((s) => s.id === v.swapId);
+        if (swap?.pending) toast.warning(swap.error ?? "Decisão guardada; será enviada ao Supabase quando houver conexão.");
+        else toast.success(v.action === "Split" ? "Tempos separados. O painel já mostra os dois caminhões." : v.action === "Undo" ? "Decisão desfeita." : "Mantida como um só caminhão.");
+      },
+      onError,
+    }),
   };
 };

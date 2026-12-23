@@ -1318,6 +1318,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<bool>("Suspect")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("SwapsChecked")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("UploadPending")
                         .HasColumnType("INTEGER");
 
@@ -1335,6 +1338,69 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.HasIndex("DockCode", "StayStartUtc");
 
                     b.ToTable("StayPhotoSets");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StaySwap", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AfterPhotoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AiReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AiVerdict")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Automatic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("BeforePhotoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("ColorScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FromUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Pending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("StayPhotoSetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ToUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Pending");
+
+                    b.HasIndex("StayPhotoSetId");
+
+                    b.ToTable("StaySwaps");
                 });
 
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CameraCredential", b =>
@@ -1550,6 +1616,17 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Navigation("Set");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StaySwap", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StayPhotoSet", "Set")
+                        .WithMany("Swaps")
+                        .HasForeignKey("StayPhotoSetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Set");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.MetadataEvent", b =>
                 {
                     b.Navigation("Items");
@@ -1563,6 +1640,8 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StayPhotoSet", b =>
                 {
                     b.Navigation("Photos");
+
+                    b.Navigation("Swaps");
                 });
 #pragma warning restore 612, 618
         }

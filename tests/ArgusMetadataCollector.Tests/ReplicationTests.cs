@@ -132,7 +132,7 @@ public class ReplicationTests
         Assert.Equal(1, await Count("select count(*) from argus.dock_stays where dock_code = 'D01' and level = 'Amarelo'"));
         Assert.Equal(1520, await Count("select count(*) from argus.metadata_events where items @> '[{\"name\":\"total\"}]'"));
         Assert.Equal(1, await Count("select count(*) from argus.docks where dock_code = 'D01' and not enabled"));
-        Assert.Equal(14, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
+        Assert.Equal(15, await Count("select count(*) from pg_tables where schemaname = 'argus' and rowsecurity"));
     }
 
     /// <summary>Mesma variável ARGUS_TEST_PG: permanências mais longas que a janela recalculada continuam em uma linha só até o fechamento.</summary>

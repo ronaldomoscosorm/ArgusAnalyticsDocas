@@ -46,6 +46,14 @@ public static class StayPhotoSimilarity
         return ShapeWeight * Shape(a, b, r) + (1 - ShapeWeight) * Color(a, b, r);
     }
 
+    /// <summary>Só a semelhança de cor entre duas fotos JPEG; nula se alguma não puder ser lida.</summary>
+    public static double? ColorScore(byte[] first, byte[] second, PhotoRegion region)
+    {
+        using var a = Decode(first);
+        using var b = Decode(second);
+        return a is null || b is null ? null : Color(a, b, region.Clamp());
+    }
+
     /// <summary>Recorte da vaga, com uma margem de 5% da foto, em JPEG; nulo se a foto não puder ser lida.</summary>
     public static byte[]? Crop(byte[] photo, PhotoRegion region)
     {

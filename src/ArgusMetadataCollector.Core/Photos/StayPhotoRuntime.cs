@@ -70,6 +70,9 @@ public sealed class StayPhotoRuntime : IDisposable
     /// <summary>Consultas ao Claude sobre permanências já encerradas, por conjunto de fotos. Um reinício as descarta: a marcação fica para o administrador.</summary>
     internal ConcurrentDictionary<int, StayReview> Reviews { get; } = new();
 
+    /// <summary>Consultas ao Claude sobre possíveis trocas dentro de uma permanência, por <c>StaySwap.Id</c>.</summary>
+    internal ConcurrentDictionary<int, Task<PhotoAiAnswer>> SwapReviews { get; } = new();
+
     /// <summary>Por que o último envio de fotos ao Supabase falhou; nulo se funcionou.</summary>
     internal string? UploadError { get; set; }
     internal DateTime? LastUploadUtc { get; set; }

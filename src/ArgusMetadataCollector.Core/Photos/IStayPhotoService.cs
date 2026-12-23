@@ -31,6 +31,19 @@ public enum StayDecisionAction
     Undo,
 }
 
+/// <summary>O que o administrador decidiu sobre um vazio dentro de uma permanência.</summary>
+public enum StaySwapAction
+{
+    /// <summary>Dois caminhões: separa os tempos.</summary>
+    Split,
+
+    /// <summary>Mesmo caminhão: a permanência continua inteira.</summary>
+    Keep,
+
+    /// <summary>Desfaz a decisão.</summary>
+    Undo,
+}
+
 public enum DockPhotoState
 {
     /// <summary>Sem configuração ou desligado.</summary>
@@ -73,6 +86,12 @@ public sealed record PhotoAiView(bool HasKey, string Model, int CallsToday, int 
 
 public sealed record StayPhotoView(long Id, StayPhotoKind Kind, DateTime CapturedAtUtc, string? Note, int Bytes);
 
+/// <summary>Vazio em que o caminhão pode ter sido trocado.</summary>
+/// <param name="ColorScore">Semelhança só de cor entre as duas fotos; nula sem as duas fotos do caminhão parado.</param>
+/// <param name="Pending">A decisão ainda não chegou ao Supabase.</param>
+public sealed record StaySwapView(int Id, DateTime FromUtc, DateTime ToUtc, double GapSeconds, double? ColorScore, long? BeforePhotoId, long? AfterPhotoId,
+    StaySwapState State, bool Automatic, DateTime? DecidedAtUtc, bool Pending, string? Error, string? AiVerdict, string? AiReason);
+
 /// <param name="Finalized">Falso enquanto a permanência está em andamento (ainda com todas as fotos).</param>
 /// <param name="Reasons">Momentos suspeitos, em horário de Brasília.</param>
 /// <param name="SameTruckScore">Nota da comparação com a permanência anterior ("provável mesmo caminhão"); nula sem marcação.</param>
@@ -86,7 +105,7 @@ public sealed record StayPhotoSetView(int Id, string DockCode, DateTime StayStar
     bool Suspect, IReadOnlyList<string> Reasons, bool Finalized, IReadOnlyList<StayPhotoView> Photos,
     double? SameTruckScore, long? SameTruckPhotoId, DateTime? PreviousEndUtc, DateTime? AlreadySinceUtc, double? AlreadyScore, long? AlreadyPhotoId,
     StayDecision Decision, bool DecisionAutomatic, DateTime? DecidedAtUtc, bool DecisionPending, string? DecisionError, bool CanJoin,
-    string? AiVerdict, string? AiReason);
+    string? AiVerdict, string? AiReason, IReadOnlyList<StaySwapView> Swaps);
 
 /// <param name="Filter">
 /// <c>marked</c> (qualquer marcação, padrão da tela), <c>suspect</c> (possível troca), <c>same</c> (provável mesmo caminhão),
@@ -130,6 +149,10 @@ public interface IStayPhotoService
     /// <exception cref="KeyNotFoundException">Permanência sem fotos com esse número.</exception>
     /// <exception cref="ArgumentException">A ação não se aplica (ex.: ajustar a entrada sem a marcação "caminhão já estava na doca").</exception>
     Task<StayPhotoSetView> DecideAsync(int setId, StayDecisionAction action, CancellationToken cancellationToken = default);
+
+    /// <summary>Separa, mantém inteira ou desfaz a decisão de um vazio da permanência. Vai ao Supabase como as outras decisões.</summary>
+    /// <exception cref="KeyNotFoundException">Vazio inexistente nessa permanência.</exception>
+    Task<StayPhotoSetView> DecideSwapAsync(int setId, int swapId, StaySwapAction action, CancellationToken cancellationToken = default);
 
     /// <summary>Caminho do arquivo JPEG; nulo se a foto não existe mais.</summary>
     Task<string?> PhotoFileAsync(long photoId, CancellationToken cancellationToken = default);

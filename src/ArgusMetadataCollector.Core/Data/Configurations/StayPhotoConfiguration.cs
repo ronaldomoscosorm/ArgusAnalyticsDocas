@@ -30,7 +30,21 @@ public class StayPhotoSetConfiguration : IEntityTypeConfiguration<StayPhotoSet>
         // A câmera pode ser removida depois: as fotos continuam até o prazo de guarda.
         builder.HasIndex(x => new { x.DockCode, x.StayStartUtc });
         builder.HasIndex(x => x.FinalizedAtUtc);
+        builder.HasMany(x => x.Swaps).WithOne(x => x.Set).HasForeignKey(x => x.StayPhotoSetId).OnDelete(DeleteBehavior.Cascade);
         builder.HasMany(x => x.Photos).WithOne(x => x.Set).HasForeignKey(x => x.StayPhotoSetId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public class StaySwapConfiguration : IEntityTypeConfiguration<StaySwap>
+{
+    public void Configure(EntityTypeBuilder<StaySwap> builder)
+    {
+        builder.Property(x => x.Reason).HasMaxLength(300);
+        builder.Property(x => x.State).HasConversion<string>().HasMaxLength(20);
+        builder.Property(x => x.Error).HasMaxLength(500);
+        builder.Property(x => x.AiVerdict).HasMaxLength(20);
+        builder.Property(x => x.AiReason).HasMaxLength(300);
+        builder.HasIndex(x => x.Pending);
     }
 }
 

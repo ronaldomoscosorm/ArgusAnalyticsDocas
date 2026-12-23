@@ -14,6 +14,14 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 /// <param name="TwoVehicles">A câmera contou 2 ou mais veículos no trecho.</param>
 public sealed record StaySuspicion(DateTime FromUtc, DateTime ToUtc, double LongestGapSeconds, int Drops, bool TwoVehicles)
 {
+    /// <summary>Início e fim exatos do maior vazio; o trecho pode ser maior que ele. Nulos sem vazio longo.</summary>
+    public DateTime? GapFromUtc { get; init; }
+    public DateTime? GapToUtc { get; init; }
+
+    /// <summary>Fotos já escolhidas para antes e depois; nulas usam as mais próximas do trecho.</summary>
+    public long? BeforePhotoId { get; init; }
+    public long? AfterPhotoId { get; init; }
+
     /// <summary>Ordem de importância: vazio longo pesa mais, depois as quedas e os 2 veículos.</summary>
     public double Score => LongestGapSeconds * 10 + Drops + (TwoVehicles ? 50 : 0);
 
@@ -67,7 +75,7 @@ public static class StayPhotoAnalyzer
                 var back = next.Time == default ? endUtc : next.Time;
                 var gap = (back - time).TotalSeconds;
                 if (gap >= Math.Max(1, settings.SuspectGapSeconds) && back < endUtc)
-                    marks.Add(new StaySuspicion(time, back, gap, 1, false));
+                    marks.Add(new StaySuspicion(time, back, gap, 1, false) { GapFromUtc = time, GapToUtc = back });
             }
             if (count >= 2)
                 marks.Add(new StaySuspicion(time, time, 0, 0, true));
@@ -92,7 +100,11 @@ public static class StayPhotoAnalyzer
             {
                 var m = merged[^1];
                 merged[^1] = new StaySuspicion(m.FromUtc, mark.ToUtc > m.ToUtc ? mark.ToUtc : m.ToUtc, Math.Max(m.LongestGapSeconds, mark.LongestGapSeconds),
-                    0, m.TwoVehicles || mark.TwoVehicles);
+                    0, m.TwoVehicles || mark.TwoVehicles)
+                {
+                    GapFromUtc = mark.LongestGapSeconds > m.LongestGapSeconds ? mark.GapFromUtc : m.GapFromUtc,
+                    GapToUtc = mark.LongestGapSeconds > m.LongestGapSeconds ? mark.GapToUtc : m.GapToUtc,
+                };
             }
             else
                 merged.Add(mark with { Drops = 0 });
@@ -126,8 +138,10 @@ public static class StayPhotoAnalyzer
         Keep(inside[^1], StayPhotoKind.Exit, "Saída");
         foreach (var s in suspicions)
         {
-            Keep(inside.Where(p => p.CapturedAtUtc <= s.FromUtc).Cast<PhotoMoment?>().LastOrDefault(), StayPhotoKind.Suspect, "Antes: " + s.Describe());
-            Keep(inside.Where(p => p.CapturedAtUtc >= s.ToUtc).Cast<PhotoMoment?>().FirstOrDefault(), StayPhotoKind.Suspect, "Depois: " + s.Describe());
+            Keep(s.BeforePhotoId is { } before ? inside.Where(p => p.Id == before).Cast<PhotoMoment?>().FirstOrDefault()
+                : inside.Where(p => p.CapturedAtUtc <= s.FromUtc).Cast<PhotoMoment?>().LastOrDefault(), StayPhotoKind.Suspect, "Antes: " + s.Describe());
+            Keep(s.AfterPhotoId is { } after ? inside.Where(p => p.Id == after).Cast<PhotoMoment?>().FirstOrDefault()
+                : inside.Where(p => p.CapturedAtUtc >= s.ToUtc).Cast<PhotoMoment?>().FirstOrDefault(), StayPhotoKind.Suspect, "Depois: " + s.Describe());
         }
         return chosen.Values.OrderBy(c => list.First(p => p.Id == c.Id).CapturedAtUtc).ToList();
     }

@@ -444,13 +444,19 @@ export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect" | "Leaving"
 export type StayPhotoView = { id: number; kind: StayPhotoKind; capturedAtUtc: string; note: string | null; bytes: number };
 export type StayDecision = "None" | "Joined" | "KeptSeparate" | "StartAdjusted" | "KeptStart";
 export type StayDecisionAction = "Join" | "KeepSeparate" | "AdjustStart" | "KeepStart" | "Undo";
+export type StaySwapAction = "Split" | "Keep" | "Undo";
+export type StaySwapView = {
+  id: number; fromUtc: string; toUtc: string; gapSeconds: number; colorScore: number | null; beforePhotoId: number | null; afterPhotoId: number | null;
+  state: "Open" | "Split" | "Kept"; automatic: boolean; decidedAtUtc: string | null; pending: boolean; error: string | null;
+  aiVerdict: PhotoAiVerdict | null; aiReason: string | null;
+};
 export type StayPhotoSetView = {
   id: number; dockCode: string; stayStartUtc: string; stayEndUtc: string | null; durationSeconds: number | null; level: string | null;
   suspect: boolean; reasons: string[]; finalized: boolean; photos: StayPhotoView[];
   sameTruckScore: number | null; sameTruckPhotoId: number | null; previousEndUtc: string | null;
   alreadySinceUtc: string | null; alreadyScore: number | null; alreadyPhotoId: number | null;
   decision: StayDecision; decisionAutomatic: boolean; decidedAtUtc: string | null; decisionPending: boolean; decisionError: string | null; canJoin: boolean;
-  aiVerdict: PhotoAiVerdict | null; aiReason: string | null;
+  aiVerdict: PhotoAiVerdict | null; aiReason: string | null; swaps: StaySwapView[];
 };
 export type StayPhotoFilter = "marked" | "suspect" | "same" | "already" | "decided" | "all";
 export type StayPhotoPage = { items: StayPhotoSetView[]; total: number; page: number; pageSize: number };

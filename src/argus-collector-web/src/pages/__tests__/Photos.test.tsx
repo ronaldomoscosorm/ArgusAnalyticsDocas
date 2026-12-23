@@ -4,11 +4,11 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import Photos from "@/pages/Photos";
 import { collectorApi } from "@/lib/collectorApi";
-import type { PhotoOverview, StayPhotoPage, StayPhotoSetView } from "@/lib/types";
+import type { PhotoOverview, StayPhotoPage, StayPhotoSetView, StaySwapView } from "@/lib/types";
 
 vi.mock("@/lib/collectorApi", () => ({
   collectorApi: {
-    photos: vi.fn(), updatePhotos: vi.fn(), removePhotos: vi.fn(), testPhoto: vi.fn(), stayPhotos: vi.fn(), decideStay: vi.fn(), setPhotoAiKey: vi.fn(), removePhotoAiKey: vi.fn(),
+    photos: vi.fn(), updatePhotos: vi.fn(), removePhotos: vi.fn(), testPhoto: vi.fn(), stayPhotos: vi.fn(), decideStay: vi.fn(), decideSwap: vi.fn(), setPhotoAiKey: vi.fn(), removePhotoAiKey: vi.fn(),
     photoUrl: (id: number) => `http://coletor/api/photos/${id}`,
   },
 }));
@@ -40,7 +40,7 @@ const base: Omit<StayPhotoSetView, "id" | "stayStartUtc"> = {
     { id: 22, kind: "Exit", capturedAtUtc: "2026-12-22T08:42:12Z", note: "Saída", bytes: 200000 },
   ],
   sameTruckScore: null, sameTruckPhotoId: null, previousEndUtc: null, alreadySinceUtc: null, alreadyScore: null, alreadyPhotoId: null,
-  decision: "None", decisionAutomatic: false, decidedAtUtc: null, decisionPending: false, decisionError: null, canJoin: true, aiVerdict: null, aiReason: null,
+  decision: "None", decisionAutomatic: false, decidedAtUtc: null, decisionPending: false, decisionError: null, canJoin: true, aiVerdict: null, aiReason: null, swaps: [],
 };
 const same: StayPhotoSetView = { ...base, id: 20, stayStartUtc: "2026-12-22T08:08:21Z", sameTruckScore: 0.83, sameTruckPhotoId: 19, previousEndUtc: "2026-12-22T08:00:45Z" };
 const already: StayPhotoSetView = { ...base, id: 12, stayStartUtc: "2026-12-22T06:23:36Z", alreadySinceUtc: "2026-12-22T06:04:41Z", alreadyScore: 0.95, alreadyPhotoId: 9 };
@@ -94,6 +94,31 @@ describe("Fotos", () => {
     expect(within(dialog).getByText(/não indicou o mesmo caminhão/)).toBeInTheDocument();
     fireEvent.click(within(dialog).getByRole("button", { name: "Juntar" }));
     await waitFor(() => expect(api.decideStay.mock.calls[0][0]).toEqual({ setId: 30, action: "Join" }));
+  });
+
+  it("mostra o vazio com as fotos de antes e depois e separa", async () => {
+    const swap: StaySwapView = { id: 7, fromUtc: "2026-12-22T09:20:03Z", toUtc: "2026-12-22T09:20:59Z", gapSeconds: 55.9, colorScore: 0.74, beforePhotoId: 41, afterPhotoId: 42,
+      state: "Open", automatic: false, decidedAtUtc: null, pending: false, error: null, aiVerdict: "Uncertain", aiReason: null };
+    const stay: StayPhotoSetView = { ...plain, id: 40, stayEndUtc: "2026-12-22T09:50:59Z", suspect: true, swaps: [swap] };
+    api.stayPhotos.mockResolvedValue(page([stay]));
+    api.decideSwap.mockResolvedValue({ ...stay, swaps: [{ ...swap, state: "Split" }] });
+    const view = render(<Photos />, { wrapper });
+    const box = await screen.findByTestId("swap-7");
+    expect(box).toHaveTextContent("Vaga vazia por 56 s, de 06:20:03 a 06:20:59 · semelhança de cor 0,74");
+    expect(box).toHaveTextContent("Claude: não deu para saber.");
+    expect(within(box).getAllByRole("img").map((i) => i.getAttribute("src"))).toEqual(["http://coletor/api/photos/41", "http://coletor/api/photos/42"]);
+    fireEvent.click(within(box).getByRole("button", { name: "Separar" }));
+    await waitFor(() => expect(api.decideSwap.mock.calls[0][0]).toEqual({ setId: 40, swapId: 7, action: "Split" }));
+    view.unmount();
+
+    api.stayPhotos.mockResolvedValue(page([{ ...stay, swaps: [{ ...swap, state: "Split", automatic: true, pending: true, error: "Rode docs/separar-caminhoes.sql" }] }]));
+    render(<Photos />, { wrapper });
+    const done = await screen.findByTestId("swap-7");
+    expect(done).toHaveTextContent(/Separados automaticamente: 06:00:33 a 06:20:03 .* e 06:20:59 a 06:50:59/);
+    expect(done).toHaveTextContent("Rode docs/separar-caminhoes.sql");
+    expect(screen.getByText("2 caminhões")).toBeInTheDocument();
+    fireEvent.click(within(done).getByRole("button", { name: /Desfazer/ }));
+    await waitFor(() => expect(api.decideSwap.mock.calls[1][0]).toEqual({ setId: 40, swapId: 7, action: "Undo" }));
   });
 
   it("mostra a decisão pendente e permite desfazer", async () => {

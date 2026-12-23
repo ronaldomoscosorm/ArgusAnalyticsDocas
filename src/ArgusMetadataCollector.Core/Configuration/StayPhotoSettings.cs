@@ -45,6 +45,9 @@ public class StayPhotoSettings
     /// <summary>Nota de semelhança (0 a 1) a partir da qual duas fotos mostram o mesmo caminhão (padrão 0,68; nas fotos da D05 de 21-22/12/2026: mesmo caminhão 0,71 a 0,99, diferentes ou doca vazia 0,28 a 0,65).</summary>
     public double SimilarityThreshold { get; set; } = 0.68;
 
+    /// <summary>Semelhança só de cor abaixo da qual os caminhões de antes e depois de um vazio são diferentes e a permanência é separada sozinha (padrão 0,70; 0 desliga). Nas fotos da D05: mesmo caminhão 0,75 a 0,96; branco e amarelo 0,61 a 0,66; dois brancos diferentes 0,77 a 0,91, que a cor não distingue.</summary>
+    public double SwapColorThreshold { get; set; } = 0.70;
+
     /// <summary>Conferência ao vivo: nota mínima para a foto confirmar que o caminhão continua na vaga (padrão 0,85; nas fotos da D05 de 23/12/2026, caminhões diferentes chegaram a 0,80 e a vaga vazia a 0,69).</summary>
     public double LiveCheckThreshold { get; set; } = 0.85;
 
