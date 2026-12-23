@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -81,7 +81,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `uniao-manual.sql` | `org.stay_joins`, `org.list_stays`, `org.join_stay`: união manual no SQL Editor | **Aplicado** em 22/12/2026 |
 | `decisoes-permanencias.sql` | `argus.stay_decisions`: decisões do Collector 1.0.28 (juntar / ajustar a entrada) aplicadas pela view | **Aplicado** em 22/12/2026 |
 | `fotos-permanencias.sql` | `argus.stay_photos` e `fotos_permanencia`: fotos do Collector 1.0.31 para o painel, só com login e acesso ao site, por 90 dias | **Aplicado** em 23/12/2026 |
-| `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Pendente**, preparado em 23/12/2026 |
+| `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Aplicado** em 23/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -337,8 +337,9 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 23/12/2026)
 
-- **Coletor 1.0.33 (inclui da 1.0.30 à 1.0.32, todas fora da `main`; a 1.0.32 está instalada e enviou 48 permanências antigas):** instalar e conferir chegada e saída no painel; gravar a
-  chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com as anteriores) só depois disso.
+- **Coletor 1.0.33 (inclui da 1.0.30 à 1.0.32, todas fora da `main`): instalada em 23/12/2026.** Conferido no Supabase nas 5 permanências da D05 entre 08:27 e
+  11:02: chegada 0 a 11 s depois da entrada, última na vaga 0 a 17 s antes da saída e saindo 1 a 10 s depois. Numa delas (08:55-09:13) faltou a última na
+  vaga: ver no log do coletor se a câmera deixou de entregar fotos nesse intervalo. Falta: gravar a chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com as anteriores) só depois disso.
 
 **Coletor 1.0.28 (fotos e decisões)**
 - Instalar a 1.0.28 no coletor de teste (pacote de atualização em `publish/`, traz `SkiaSharp.dll` e `libSkiaSharp.dll`).
@@ -355,7 +356,12 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - O upgrade de firmware da câmera (22/12, ~11:48) reduziu as quedas curtas (107 → 48 por hora de caminhão, 5,5 h medidas), mas as perdas
   longas continuam: 5 a 7 min sem detecção com o caminhão parado (13:21 e 13:46), sem queda de comunicação. Medir de novo com 24 h ou mais.
 - Relatório semanal de 15 a 21/12 foi gerado antes da regra dos pedaços (22/12 06:00): regerar se for usado.
-- Chamado aberto na Axis sobre a perda da detecção (empilhadeiras na frente do caminhão; caso de 7 min 36 s sem detecção em 22/12 04:38-05:42).
+- **Rastreamento da câmera (`tt:Frame`), teste adiado pelo usuário em 23/12/2026:** esperar o resultado da conferência por foto e do Claude na D05; não criar sem
+  pedido. A re-identificação da Axis não resolve: só vale para objetos classificados como pessoas, e o resumo por objeto (`object_track`) encerra a cada 10 min
+  (developer.axis.com, AXIS Scene Metadata, Fusion tracker e Track consolidation). O que pode ajudar é a posição do caminhão: sumir parado é falha, sair andando é
+  saída. Se as perdas longas continuarem: registrar 24 h só da área da D05, sem mudar a contagem, e comparar com as quedas e as fotos. Hoje o
+  `OnvifMetadataParser` só lê o horário do frame.
+- Chamado aberto na Axis sobre a perda da detecção (perguntar também sobre re-identificação de veículos; empilhadeiras na frente do caminhão; caso de 7 min 36 s sem detecção em 22/12 04:38-05:42).
 - Depois de `permanencias-suspeitas.sql`, rodar de novo `juntar-pedacos-90s.sql`, `uniao-manual.sql` e `decisoes-permanencias.sql`, nessa ordem.
 
 
