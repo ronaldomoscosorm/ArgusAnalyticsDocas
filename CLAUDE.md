@@ -162,6 +162,10 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Só resposta com confiança alta vale. Sem internet, sem crédito, recusa, demora (20 s) ou limite do dia (`Photos:AiMaxCallsPerDay`, 200): regra sem IA.
 - Testado com a API real em 23/12/2026: 23 pares de fotos da D05 do mesmo dia, 23 certos, nenhuma dúvida, resposta em 2,3 a 3,1 s. A nota local,
   com o limite de 0,68, erraria 6 desses pares. **Ainda não testado no coletor instalado**, ao vivo. Teste: `privado/teste-claude/testar.sh` (fora do Git).
+- A nota não muda com a resposta: ela só define quem decide (0,85 ou mais, o coletor; abaixo, o Claude). Uma permanência pode ter nota 0,20 e estar
+  marcada como mesmo caminhão. Baixar o limite não substitui o Claude: há caminhões diferentes com 0,80 e o mesmo caminhão com 0,20.
+- A chave é digitada pelo usuário na tela Fotos do coletor, nunca no `appsettings.json`, no painel, no Git ou no chat. O painel não usa a API.
+- O SDK lê `ANTHROPIC_BASE_URL` do ambiente: não definir essa variável no computador do coletor, ou a chave e as fotos vão para outro endereço.
 
 ## Comparação das fotos e decisão de juntar os tempos (coletor 1.0.28)
 
@@ -307,7 +311,10 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 22/12/2026)
+## Pendências (atualizado em 23/12/2026)
+
+- **Coletor 1.0.30 (ramo enviado, fora da `main`):** instalar o pacote de atualização de 23/12 às 06:41 (13,2 MB; o anterior, de 8,0 MB, não tem o Claude), gravar a
+  chave, ligar a consulta só na D05 com a junção automática desligada e, depois de um dia, conferir o log e as fotos. Juntar à `main` (com a 1.0.29) só depois disso.
 
 **Coletor 1.0.28 (fotos e decisões)**
 - Instalar a 1.0.28 no coletor de teste (pacote de atualização em `publish/`, traz `SkiaSharp.dll` e `libSkiaSharp.dll`).
