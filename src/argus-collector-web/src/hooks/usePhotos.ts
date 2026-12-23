@@ -32,6 +32,16 @@ export const usePhotoActions = () => {
       onSuccess: (r) => { set(r); toast.success("Configuração das fotos removida. As fotos guardadas ficam até o prazo."); },
       onError,
     }),
+    saveAiKey: useMutation({
+      mutationFn: collectorApi.setPhotoAiKey,
+      onSuccess: (r) => { set(r); toast.success("Chave conferida e gravada. Ligue a consulta em cada doca, em Configurar."); },
+      onError,
+    }),
+    removeAiKey: useMutation({
+      mutationFn: collectorApi.removePhotoAiKey,
+      onSuccess: (r) => { set(r); toast.success("Chave removida. A consulta ao Claude foi desligada em todas as docas."); },
+      onError,
+    }),
     test: useMutation({ mutationFn: collectorApi.testPhoto, onError }),
     decide: useMutation({
       mutationFn: collectorApi.decideStay,

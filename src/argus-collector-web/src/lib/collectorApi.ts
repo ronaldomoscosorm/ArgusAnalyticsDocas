@@ -68,6 +68,8 @@ export const collectorApi = {
   decideStay: ({ setId, action }: { setId: number; action: StayDecisionAction }) =>
     data(apiSend<StayPhotoSetView>("POST", `/api/photos/stays/${setId}/decision`, { action })),
   removePhotos: (dockCode: string) => data(apiSend<PhotoOverview>("DELETE", `/api/photos/docks/${encodeURIComponent(dockCode)}`)),
+  setPhotoAiKey: (apiKey: string) => data(apiSend<PhotoOverview>("PUT", "/api/photos/ai/key", { apiKey })),
+  removePhotoAiKey: () => data(apiSend<PhotoOverview>("DELETE", "/api/photos/ai/key")),
   stayPhotos: (filters: StayPhotoFilters) => data(apiGet<StayPhotoPage>("/api/photos/stays", filters)),
   photoUrl: (photoId: number) => buildUrl(`/api/photos/${photoId}`),
   /** Foto de teste (JPEG, não guardada); devolve um endereço local para exibir e liberar depois. */

@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão atual do coletor: 1.0.29** (22/12/2026, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
+- **Versão atual do coletor: 1.0.30** (23/12/2026, ramo `claude/foto-ao-vivo-1030`, que parte da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.27 (tag `v1.0.27`) está instalada no coletor de teste.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
     1.0.22: placas do AXIS License Plate Verifier (tela **Placas**), interface Argus Collector com menu lateral e tolerância de 60 s.
@@ -35,10 +35,12 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.27: tela **Fotos**: fotos de conferência das permanências (entrada, saída e momentos suspeitos de troca de caminhão).
     1.0.28: comparação das fotos (provável mesmo caminhão, caminhão já estava na doca) e decisão do administrador de juntar os tempos.
     1.0.29: "já estava na doca" só considera presenças curtas depois da saída do caminhão anterior.
+    1.0.30: conferência por foto antes de liberar a doca, fotos de presença curta fora da permanência seguinte, relances seguidos ignorados e consulta
+    opcional ao Claude nas fotos em dúvida.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`) e 1.0.28 (`PhotoComparison`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) e 1.0.30 (`LivePhotoCheck`, `PhotoAi`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -131,6 +133,35 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - A seção `Photos` do `appsettings.json` é opcional: o pacote de atualização não traz o `appsettings.json`, e os padrões valem sem ela.
 - O usuário da câmera precisa do perfil **Visualizador** ou superior. **Não testado numa câmera real**; só com a câmera simulada dos testes
   (`StayPhotoTests`, 11 testes; `Photos.test.tsx`, 5 testes).
+
+## Conferência por foto antes de liberar a doca (coletor 1.0.30)
+
+- Quando a câmera deixa de detectar o caminhão, o ciclo das fotos tira uma foto a cada 10 s e compara com a do caminhão parado. Nota de
+  0,85 ou mais grava uma linha em `DockPresenceProofs` (SQLite), e o `DockStayCalculator` mantém a permanência. Vale para sinalizador, overlay,
+  painel e histórico, porque todos usam o mesmo cálculo. Sem foto, com falha ou com outra imagem, a doca libera na tolerância de sempre (60 s).
+- Cada confirmação vale por 30 s (`DockStays:ProofReachSeconds`), e não por 60 s. Why: em 23/12/2026 um caminhão entrou 63 s depois da saída
+  do outro; com 60 s, uma foto do caminhão saindo juntaria os dois.
+- A foto de referência precisa ser parecida com outra tirada 15 s antes ou mais (`ParkedReferenceAsync`). Why: uma foto do caminhão saindo
+  faria a vaga vazia parecer o caminhão.
+- Liga e desliga por doca na tela **Fotos**; a migração liga nas docas que já tiravam fotos. Limite de 15 min sem detecção (`Photos:LiveCheckMaxMinutes`).
+- As confirmações não são apagadas com as fotos: sem elas, um novo cálculo voltaria a cortar a permanência.
+- Fotos de presença com menos de 60 s não vão mais para a permanência seguinte (uma permanência que começa depois da última foto não é a delas).
+- Relances seguidos (até 15 s no conjunto, `DockStays:IsolatedClusterSeconds`) só são ignorados com a vaga vazia há mais que a tolerância: logo depois
+  de um caminhão, podem ser ele saindo.
+
+## Claude nas fotos em dúvida (coletor 1.0.30)
+
+- Escolha do usuário (23/12/2026): Claude Opus 5.6 pela API, SDK oficial `Anthropic` para C#. `Core/Photos/PhotoAi.cs` (`IPhotoAi`, `ClaudePhotoAi`).
+- **Desligado por padrão.** Precisa da chave (tela Fotos, quadro Claude; `PUT /api/photos/ai/key`) e de ligar em cada doca (`AiCheck`). A chave fica
+  cifrada em `PhotoAiKeys` (DPAPI) e nunca volta pela API nem vai para o log. Só o recorte da vaga sai do computador, não a foto inteira.
+- Ao vivo: com a vaga sem detecção há 15 s ou mais e nota abaixo de 0,85, pergunta se é o mesmo caminhão. A resposta é lida no ciclo seguinte, sem
+  parar as outras docas. "Mesmo caminhão" grava a confirmação (`DockPresenceProofs.ByAi`) no horário da foto e é perguntada de novo a cada 2 min.
+  Why: depois da resposta, as fotos seguintes são comparadas com a que ela confirmou; um erro manteria a vaga vazia ocupada por até 15 min.
+- Permanências encerradas: entre a anterior e a seguinte (até 15 min), pergunta quando a nota fica abaixo da nota de junção da doca (0,85). "Mesmo caminhão" marca, e junta
+  se a junção automática da doca estiver ligada; "diferente" fica registrado (`StayPhotoSets.AiVerdict`, `AiReason`). Não muda decisão já tomada.
+- Só resposta com confiança alta vale. Sem internet, sem crédito, recusa, demora (20 s) ou limite do dia (`Photos:AiMaxCallsPerDay`, 200): regra sem IA.
+- Testado com a API real em 23/12/2026: 23 pares de fotos da D05 do mesmo dia, 23 certos, nenhuma dúvida, resposta em 2,3 a 3,1 s. A nota local,
+  com o limite de 0,68, erraria 6 desses pares. **Ainda não testado no coletor instalado**, ao vivo. Teste: `privado/teste-claude/testar.sh` (fora do Git).
 
 ## Comparação das fotos e decisão de juntar os tempos (coletor 1.0.28)
 

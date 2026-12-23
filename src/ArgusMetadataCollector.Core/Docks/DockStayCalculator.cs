@@ -11,8 +11,11 @@ public readonly record struct DockSample(DateTime TimeUtc, string ScenarioKey, i
 /// <summary>Parâmetros efetivamente usados no cálculo.</summary>
 /// <param name="IsolatedMaxSeconds">Presença de relance: duração abaixo da qual uma presença isolada pode ser ignorada; 0 desliga (ver <see cref="IsolatedPresenceFilter"/>).</param>
 /// <param name="IsolatedGapSeconds">Vaga vazia mínima, antes e depois, para a presença de relance ser considerada isolada.</param>
+/// <param name="IsolatedClusterSeconds">Relances próximos cujo conjunto dura até isto contam como um só; 0 avalia cada relance sozinho.</param>
+/// <param name="ProofReachSeconds">Quanto tempo uma foto que confirma o caminhão mantém a doca ocupada depois da tolerância.</param>
 public sealed record DockStayParameters(int GapToleranceSeconds, int MinimumDurationSeconds, int MaxSilenceSeconds,
-    string CountItemName, IReadOnlyList<DockStayLevel> Levels, int IsolatedMaxSeconds = 0, int IsolatedGapSeconds = 0);
+    string CountItemName, IReadOnlyList<DockStayLevel> Levels, int IsolatedMaxSeconds = 0, int IsolatedGapSeconds = 0,
+    int IsolatedClusterSeconds = 0, int ProofReachSeconds = 30);
 
 /// <summary>Como a permanência terminou.</summary>
 public enum DockStayEnd
@@ -38,8 +41,9 @@ public enum DockStayEnd
 /// <param name="StartUncertain">Verdadeiro quando começa na primeira leitura disponível (início do período ou após interrupção): pode ter começado antes.</param>
 /// <param name="DropsMerged">Quedas a zero absorvidas pela tolerância.</param>
 /// <param name="LongestDropSeconds">Maior queda absorvida.</param>
+/// <param name="EmptySinceUtc">Em permanência aberta, desde quando a câmera não detecta o veículo; nulo com o veículo detectado.</param>
 public sealed record DockStay(int CameraId, string DockCode, DateTime StartUtc, DateTime EndUtc, double DurationSeconds, string? Level,
-    DockStayEnd End, bool StartUncertain, int DropsMerged, double LongestDropSeconds);
+    DockStayEnd End, bool StartUncertain, int DropsMerged, double LongestDropSeconds, DateTime? EmptySinceUtc = null);
 
 /// <summary>Resultado do cálculo de uma doca.</summary>
 /// <param name="Stays">Permanências consideradas.</param>
@@ -51,15 +55,24 @@ public sealed record DockStayResult(IReadOnlyList<DockStay> Stays, int Discarded
 /// A doca está ocupada quando qualquer cenário vinculado conta ao menos um objeto. Quedas a zero de até
 /// <see cref="DockStayParameters.GapToleranceSeconds"/> não encerram a permanência. Ocupações menores que a duração
 /// mínima são descartadas. Nada é suposto sobre períodos sem dados.
+/// <para>
+/// Uma queda maior que a tolerância também não encerra a permanência quando fotos tiradas durante ela confirmam que o mesmo caminhão
+/// continua na vaga (ver <c>proofs</c> em <see cref="Compute"/>).
+/// </para>
 /// </remarks>
 public static class DockStayCalculator
 {
     /// <remarks>
     /// <c>asOfUtc</c>: instante atual, para acompanhamento em tempo real: a permanência ainda ocupada (ou em queda dentro da tolerância) fica em aberto
     /// com duração até este instante, desde que o último dado não tenha mais que o silêncio máximo. Nulo: o fim é o último dado.
+    /// <para>
+    /// <c>proofs</c>: instantes em que uma foto confirmou o caminhão na vaga durante uma queda. Cada um prolonga a presença por
+    /// <see cref="DockStayParameters.ProofReachSeconds"/>, e não pela tolerância inteira: assim o caminhão seguinte, que pode entrar 63 s
+    /// depois da saída (D05, 23/12/2026 04:17), não é juntado ao que acabou de sair. A saída passa a ser a última confirmação.
+    /// </para>
     /// </remarks>
     public static DockStayResult Compute(int cameraId, string dockCode, IEnumerable<DockSample> samples, DockStayParameters parameters,
-        DateTime? asOfUtc = null)
+        DateTime? asOfUtc = null, IReadOnlyList<DateTime>? proofs = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(parameters);
@@ -68,12 +81,32 @@ public static class DockStayCalculator
 
         var tolerance = TimeSpan.FromSeconds(parameters.GapToleranceSeconds);
         var maxSilence = TimeSpan.FromSeconds(parameters.MaxSilenceSeconds);
+        var reach = TimeSpan.FromSeconds(Math.Max(0, parameters.ProofReachSeconds));
+        var confirmed = proofs is { Count: > 0 } ? proofs.Order().ToList() : new List<DateTime>();
         var stays = new List<DockStay>();
         var discarded = 0;
         var counts = new Dictionary<string, int>();
         Pending? current = null;
         DateTime? last = null;
         var stateUnknown = true;
+
+        // Até quando a presença está comprovada numa queda: a volta a zero ou a última foto da sequência que confirma o caminhão.
+        DateTime HeldUntil(DateTime emptySince, DateTime limit)
+        {
+            var held = emptySince;
+            foreach (var proof in confirmed)
+            {
+                if (proof <= emptySince)
+                    continue;
+                if (proof > limit || (proof - held > reach && proof - emptySince > tolerance))
+                    break;
+                held = proof;
+            }
+            return held;
+        }
+
+        bool Bridged(DateTime emptySince, DateTime until) =>
+            until - emptySince <= tolerance || (HeldUntil(emptySince, until) is var held && held > emptySince && until - held <= reach);
 
         void Finish(DockStayEnd end, DateTime endUtc)
         {
@@ -86,7 +119,7 @@ public static class DockStayCalculator
                 return;
             }
             stays.Add(new DockStay(cameraId, dockCode, p.Start, endUtc, duration, LevelOf(duration, parameters.Levels), end,
-                p.StartUncertain, p.Drops, p.LongestDrop));
+                p.StartUncertain, p.Drops, p.LongestDrop, end == DockStayEnd.Open ? p.EmptySince : null));
         }
 
         foreach (var s in samples.OrderBy(x => x.TimeUtc))
@@ -94,7 +127,8 @@ public static class DockStayCalculator
             if (last is { } previous && s.TimeUtc - previous > maxSilence)
             {
                 if (current is not null)
-                    Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed, current.EmptySince ?? previous);
+                    Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed,
+                        current.EmptySince is { } empty ? HeldUntil(empty, previous) : previous);
                 counts.Clear();
                 stateUnknown = true;
             }
@@ -108,7 +142,7 @@ public static class DockStayCalculator
 
             if (!wasOccupied && occupied)
             {
-                if (current?.EmptySince is { } emptySince && s.TimeUtc - emptySince <= tolerance)
+                if (current?.EmptySince is { } emptySince && Bridged(emptySince, s.TimeUtc))
                 {
                     current.Drops++;
                     current.LongestDrop = Math.Max(current.LongestDrop, (s.TimeUtc - emptySince).TotalSeconds);
@@ -117,7 +151,7 @@ public static class DockStayCalculator
                 else
                 {
                     if (current?.EmptySince is { } end)
-                        Finish(DockStayEnd.Closed, end);
+                        Finish(DockStayEnd.Closed, HeldUntil(end, s.TimeUtc));
                     current = new Pending(s.TimeUtc, stateUnknown);
                 }
             }
@@ -131,15 +165,17 @@ public static class DockStayCalculator
         if (current is not null && asOfUtc is { } now)
         {
             if (now - last!.Value > maxSilence)
-                Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed, current.EmptySince ?? last.Value);
-            else if (current.EmptySince is { } emptySince && now - emptySince > tolerance)
-                Finish(DockStayEnd.Closed, emptySince);
+                Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed,
+                    current.EmptySince is { } empty ? HeldUntil(empty, last.Value) : last.Value);
+            else if (current.EmptySince is { } emptySince && !Bridged(emptySince, now))
+                Finish(DockStayEnd.Closed, HeldUntil(emptySince, now));
             else
                 Finish(DockStayEnd.Open, now);
         }
         else if (current is not null)
         {
-            Finish(current.EmptySince is null ? DockStayEnd.Open : DockStayEnd.Closed, current.EmptySince ?? last!.Value);
+            Finish(current.EmptySince is null ? DockStayEnd.Open : DockStayEnd.Closed,
+                current.EmptySince is { } empty ? HeldUntil(empty, last!.Value) : last!.Value);
         }
 
         return new DockStayResult(stays, discarded);

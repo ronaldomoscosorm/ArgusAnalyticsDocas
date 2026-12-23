@@ -24,6 +24,40 @@ public class DockPhotoSetting
 
     public double AutoJoinThreshold { get; set; } = 0.85;
 
+    /// <summary>Confere por foto se o caminhão continua na vaga quando a câmera deixa de detectá-lo, antes de liberar a doca.</summary>
+    public bool LiveCheck { get; set; }
+
+    /// <summary>Consulta o Claude quando a comparação das fotos fica em dúvida. Envia o recorte da vaga para a Anthropic. Desligado por padrão.</summary>
+    public bool AiCheck { get; set; }
+
+    public DateTime UpdatedAtUtc { get; set; }
+}
+
+/// <summary>Foto que confirmou o caminhão na vaga enquanto a câmera não o detectava. Entra no cálculo das permanências.</summary>
+/// <remarks>Fica guardada mesmo depois de a foto ser apagada: sem ela, um novo cálculo voltaria a cortar a permanência.</remarks>
+public class DockPresenceProof
+{
+    public long Id { get; set; }
+
+    /// <summary>Código da doca, em maiúsculas.</summary>
+    public string DockCode { get; set; } = string.Empty;
+
+    public DateTime AtUtc { get; set; }
+
+    /// <summary>Nota de semelhança (0 a 1) com a foto do caminhão parado.</summary>
+    public double Score { get; set; }
+
+    /// <summary>Confirmada a partir de uma resposta do Claude, com a nota abaixo do limite.</summary>
+    public bool ByAi { get; set; }
+}
+
+/// <summary>Chave da API do Claude (uma linha). Cifrada pelo <c>ISecretProtector</c>; nunca é devolvida pela API.</summary>
+public class PhotoAiKey
+{
+    public int Id { get; set; }
+
+    public byte[] ProtectedApiKey { get; set; } = Array.Empty<byte>();
+
     public DateTime UpdatedAtUtc { get; set; }
 }
 
@@ -109,6 +143,11 @@ public class StayPhotoSet
     public bool DecisionPending { get; set; }
 
     public string? DecisionError { get; set; }
+
+    /// <summary>Resposta do Claude sobre ser o mesmo caminhão da permanência anterior; nula sem consulta.</summary>
+    public string? AiVerdict { get; set; }
+
+    public string? AiReason { get; set; }
 
     public List<StayPhoto> Photos { get; set; } = new();
 }

@@ -89,4 +89,37 @@ public class IsolatedPresenceTests
         Assert.Empty(DockStayCalculator.Compute(1, "D01", samples, On, At("09:00:21")).Stays);
         Assert.Single(DockStayCalculator.Compute(1, "D01", samples, Off, At("09:00:21")).Stays);
     }
+
+    /// <summary>D05 em 23/12/2026: a empilhadeira foi vista duas vezes, por 1 s, com 7 s entre elas, e acendeu o Amarelo com a vaga vazia.</summary>
+    [Fact]
+    public void Two_glimpses_in_a_row_with_the_bay_empty_are_ignored()
+    {
+        var samples = Feed("05:30:00", ("04:18:48", 1), ("05:21:16", 0), ("05:27:38", 1), ("05:27:39", 0), ("05:27:46", 1), ("05:27:47", 0));
+        var grouped = On with { IsolatedClusterSeconds = 15 };
+        Assert.Equal("05:21:16", Clock(Assert.Single(DockStayCalculator.Compute(1, "D05", samples, grouped, At("05:28:10")).Stays).EndUtc));
+        Assert.Contains(DockStayCalculator.Compute(1, "D05", samples, On, At("05:28:10")).Stays, s => s.End == DockStayEnd.Open);
+    }
+
+    /// <summary>D05 em 23/12/2026: três relances 38 s depois da última detecção eram o caminhão saindo; a saída fica no último.</summary>
+    [Fact]
+    public void Glimpses_right_after_a_truck_still_belong_to_it()
+    {
+        var samples = Feed("00:55:00", ("00:10:53", 1), ("00:46:30", 0), ("00:47:08", 1), ("00:47:09", 0), ("00:47:11", 1), ("00:47:12", 0), ("00:47:13", 1), ("00:47:14", 0));
+        Assert.Equal("00:47:14", Clock(Assert.Single(DockStayCalculator.Compute(1, "D05", samples, On with { IsolatedClusterSeconds = 15 }).Stays).EndUtc));
+    }
+
+    /// <summary>Relances em sequência de um caminhão mal detectado continuam valendo: o conjunto é longo.</summary>
+    [Fact]
+    public void A_long_run_of_glimpses_is_still_a_truck()
+    {
+        var spans = new List<(string, int)> { ("10:00:00", 0) };
+        for (var i = 0; i < 12; i++)
+        {
+            spans.Add((TimeSpan.FromSeconds(36120 + i * 10).ToString(), 1));
+            spans.Add((TimeSpan.FromSeconds(36122 + i * 10).ToString(), 0));
+        }
+        var samples = Feed("10:06:00", spans.ToArray());
+        Assert.Equal(("10:02:00", "10:03:52"), Assert.Single(DockStayCalculator.Compute(1, "D05", samples, On with { IsolatedClusterSeconds = 15 }).Stays) is var s
+            ? (Clock(s.StartUtc), Clock(s.EndUtc)) : default);
+    }
 }

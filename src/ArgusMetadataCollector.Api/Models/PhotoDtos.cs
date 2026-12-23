@@ -17,6 +17,18 @@ public class UpdateDockPhotoRequest
     public bool AutoJoin { get; set; }
 
     public double AutoJoinThreshold { get; set; } = 0.85;
+
+    /// <summary>Confere por foto se o caminhão continua na vaga antes de liberar a doca.</summary>
+    public bool LiveCheck { get; set; }
+
+    /// <summary>Consulta o Claude nas dúvidas. Envia o recorte da vaga para a Anthropic; exige a chave gravada.</summary>
+    public bool AiCheck { get; set; }
+}
+
+public class PhotoAiKeyRequest
+{
+    /// <summary>Chave da API do Claude. Só é usada para gravar: nunca volta nas respostas nem vai para o log.</summary>
+    public string ApiKey { get; set; } = string.Empty;
 }
 
 public class StayDecisionRequest

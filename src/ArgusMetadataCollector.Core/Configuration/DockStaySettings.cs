@@ -24,6 +24,12 @@ public class DockStaySettings
     /// <summary>Vaga vazia mínima, antes e depois, para a presença de relance ser considerada isolada. Padrão: 15 s.</summary>
     public int IsolatedGapSeconds { get; set; } = 15;
 
+    /// <summary>Relances seguidos cujo conjunto dura até isto são avaliados como um só (padrão 15 s; 0 avalia cada um sozinho).</summary>
+    public int IsolatedClusterSeconds { get; set; } = 15;
+
+    /// <summary>Quanto tempo uma foto que confirma o caminhão mantém a doca ocupada depois da tolerância (padrão 30 s).</summary>
+    public int ProofReachSeconds { get; set; } = 30;
+
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
     public int MinimumDurationSeconds { get; set; } = 60;

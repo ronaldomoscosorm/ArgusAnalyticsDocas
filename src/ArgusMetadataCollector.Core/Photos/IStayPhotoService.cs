@@ -6,7 +6,10 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 /// <param name="CameraId">Câmera que tira as fotos.</param>
 /// <param name="Region">Região da vaga na foto; nula usa a região padrão.</param>
 /// <param name="AutoJoin">Junta sozinho os casos de "provável mesmo caminhão" com nota de pelo menos <paramref name="AutoJoinThreshold"/>.</param>
-public sealed record DockPhotoOptions(int CameraId, bool Enabled, PhotoRegion? Region = null, bool AutoJoin = false, double AutoJoinThreshold = 0.85);
+/// <param name="LiveCheck">Confere por foto se o caminhão continua na vaga antes de liberar a doca.</param>
+/// <param name="AiCheck">Consulta o Claude quando a comparação das fotos fica em dúvida.</param>
+public sealed record DockPhotoOptions(int CameraId, bool Enabled, PhotoRegion? Region = null, bool AutoJoin = false, double AutoJoinThreshold = 0.85,
+    bool LiveCheck = false, bool AiCheck = false);
 
 /// <summary>O que o administrador decidiu sobre uma permanência.</summary>
 public enum StayDecisionAction
@@ -54,7 +57,13 @@ public sealed record PhotoCamera(int CameraId, string Name, string Host);
 /// <param name="StoredBytes">Espaço ocupado por elas.</param>
 /// <param name="SimilarityThreshold">Nota a partir da qual duas fotos mostram o mesmo caminhão.</param>
 public sealed record PhotoOverview(IReadOnlyList<DockPhotoView> Docks, IReadOnlyList<PhotoCamera> Cameras, int CaptureIntervalSeconds, int RetentionDays,
-    int StoredPhotos, long StoredBytes, double SimilarityThreshold, PhotoRegion DefaultRegion);
+    int StoredPhotos, long StoredBytes, double SimilarityThreshold, PhotoRegion DefaultRegion, PhotoAiView Ai);
+
+/// <summary>Situação da consulta ao Claude.</summary>
+/// <param name="HasKey">Há chave da API gravada.</param>
+/// <param name="CallsToday">Consultas de hoje (horário de Brasília), desde o início do serviço.</param>
+/// <param name="LastError">Por que a última consulta falhou; nulo se ela funcionou.</param>
+public sealed record PhotoAiView(bool HasKey, string Model, int CallsToday, int MaxCallsPerDay, DateTime? LastAnswerUtc, string? LastError);
 
 public sealed record StayPhotoView(long Id, StayPhotoKind Kind, DateTime CapturedAtUtc, string? Note, int Bytes);
 
@@ -66,10 +75,12 @@ public sealed record StayPhotoView(long Id, StayPhotoKind Kind, DateTime Capture
 /// <param name="AlreadyPhotoId">Foto da presença curta comparada.</param>
 /// <param name="CanJoin">A permanência existe no cálculo do coletor e pode ser juntada com a anterior.</param>
 /// <param name="DecisionPending">A decisão ainda não chegou ao Supabase.</param>
+/// <param name="AiVerdict"><c>SameTruck</c>, <c>DifferentTruck</c>, <c>EmptyBay</c> ou <c>Uncertain</c>, em relação à permanência anterior; nulo sem consulta.</param>
 public sealed record StayPhotoSetView(int Id, string DockCode, DateTime StayStartUtc, DateTime? StayEndUtc, double? DurationSeconds, string? Level,
     bool Suspect, IReadOnlyList<string> Reasons, bool Finalized, IReadOnlyList<StayPhotoView> Photos,
     double? SameTruckScore, long? SameTruckPhotoId, DateTime? PreviousEndUtc, DateTime? AlreadySinceUtc, double? AlreadyScore, long? AlreadyPhotoId,
-    StayDecision Decision, bool DecisionAutomatic, DateTime? DecidedAtUtc, bool DecisionPending, string? DecisionError, bool CanJoin);
+    StayDecision Decision, bool DecisionAutomatic, DateTime? DecidedAtUtc, bool DecisionPending, string? DecisionError, bool CanJoin,
+    string? AiVerdict, string? AiReason);
 
 /// <param name="Filter">
 /// <c>marked</c> (qualquer marcação, padrão da tela), <c>suspect</c> (possível troca), <c>same</c> (provável mesmo caminhão),
@@ -94,6 +105,10 @@ public interface IStayPhotoService
 
     /// <summary>Remove a configuração; as fotos já guardadas ficam até o prazo.</summary>
     Task<PhotoOverview> RemoveAsync(string dockCode, CancellationToken cancellationToken = default);
+
+    /// <summary>Confere a chave da API do Claude com a Anthropic e a grava cifrada. Nulo ou vazio apaga a chave.</summary>
+    /// <exception cref="ArgumentException">A Anthropic recusou a chave ou não foi possível conferi-la.</exception>
+    Task<PhotoOverview> SetAiKeyAsync(string? apiKey, CancellationToken cancellationToken = default);
 
     /// <summary>Tira uma foto agora, sem guardar, para conferir câmera e enquadramento.</summary>
     /// <exception cref="StayPhotoException">A câmera não respondeu ou recusou.</exception>

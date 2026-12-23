@@ -18,7 +18,7 @@ import { usePhotoActions, usePhotos, useStayPhotos } from "@/hooks/usePhotos";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatBytes, formatDuration, formatNumber, formatUtcBR } from "@/lib/dateBR";
 import type {
-  DockPhotoView, PhotoOverview, PhotoRegion, StayDecisionAction, StayPhotoFilter, StayPhotoKind, StayPhotoSetView,
+  DockPhotoView, PhotoAiVerdict, PhotoAiView, PhotoOverview, PhotoRegion, StayDecisionAction, StayPhotoFilter, StayPhotoKind, StayPhotoSetView,
 } from "@/lib/types";
 
 const states: Record<DockPhotoView["state"], { label: string; variant: "default" | "destructive" | "outline" | "secondary" }> = {
@@ -46,6 +46,8 @@ const score = (n: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", 
 const schema = z.object({
   cameraId: z.string().min(1, "Escolha a câmera."),
   enabled: z.boolean(),
+  liveCheck: z.boolean(),
+  aiCheck: z.boolean(),
   autoJoin: z.boolean(),
   autoJoinThreshold: z.coerce.number().min(0.5, "De 0,50 a 0,99.").max(0.99, "De 0,50 a 0,99."),
 });
@@ -96,6 +98,8 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
     defaultValues: {
       cameraId: String(dock.options?.cameraId ?? overview.cameras[0]?.cameraId ?? ""),
       enabled: dock.options?.enabled ?? true,
+      liveCheck: dock.options?.liveCheck ?? true,
+      aiCheck: dock.options?.aiCheck ?? false,
       autoJoin: dock.options?.autoJoin ?? false,
       autoJoinThreshold: dock.options?.autoJoinThreshold ?? 0.85,
     },
@@ -105,7 +109,7 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
   const autoJoin = form.watch("autoJoin");
   const submit = form.handleSubmit((v) => actions.save.mutate({
     dockCode: dock.dockCode, cameraId: Number(v.cameraId), enabled: v.enabled, region: region && region.width > 0.02 && region.height > 0.02 ? region : null,
-    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold,
+    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold, liveCheck: v.liveCheck, aiCheck: v.aiCheck,
   }, { onSuccess: onClose }));
 
   return (
@@ -140,6 +144,31 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
         </div>
         <RegionEditor photo={photo} region={region} fallback={overview.defaultRegion} onChange={setRegion} />
         {!dock.options && <p className="text-xs text-muted-foreground">Salve a câmera primeiro para tirar a foto e desenhar a região.</p>}
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="liveCheck" render={({ field }) => (
+            <Checkbox id="photo-livecheck" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-livecheck">Conferir por foto antes de liberar a doca</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Quando a câmera deixa de detectar o caminhão, o coletor tira fotos e, enquanto for o mesmo caminhão, mantém a doca ocupada e o tempo correndo.
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="aiCheck" render={({ field }) => (
+            <Checkbox id="photo-aicheck" checked={field.value} disabled={!overview.ai.hasKey} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-aicheck">Consultar o Claude quando a comparação ficar em dúvida</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Envia para a Anthropic, pela internet, só o recorte da vaga das duas fotos, que pode mostrar placas e pessoas. Cada consulta tem custo.
+          {!overview.ai.hasKey && " Cadastre antes a chave da API, no quadro Claude."}
+        </p>
       </div>
 
       <div className="space-y-2 rounded-md border p-3">
@@ -182,6 +211,64 @@ const Thumb = ({ photoId, label, note, highlight, onOpen }: {
   </button>
 );
 
+const aiVerdicts: Record<PhotoAiVerdict, string> = {
+  SameTruck: "mesmo caminhão da permanência anterior",
+  DifferentTruck: "caminhão diferente do anterior",
+  EmptyBay: "vaga vazia na foto de entrada",
+  Uncertain: "não deu para saber",
+};
+
+/** Chave da API e situação da consulta ao Claude. A chave gravada nunca volta para a tela. */
+const AiCard = ({ ai }: { ai: PhotoAiView }) => {
+  const actions = usePhotoActions();
+  const [key, setKey] = useState("");
+  const [removing, setRemoving] = useState(false);
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle className="text-base">Claude</CardTitle>
+        <CardDescription>
+          Segunda opinião nas fotos em que a comparação do coletor fica em dúvida. Envia para a Anthropic só o recorte da vaga, e apenas das docas em que a
+          consulta estiver ligada. Sem internet ou sem resposta, vale a regra de sempre. Modelo: {ai.model}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); actions.saveAiKey.mutate(key.trim(), { onSuccess: () => setKey("") }); }}>
+          <div className="space-y-1.5">
+            <Label htmlFor="ai-key">Chave da API</Label>
+            <Input id="ai-key" type="password" autoComplete="off" className="w-80" value={key} onChange={(e) => setKey(e.target.value)}
+              placeholder={ai.hasKey ? "•••••• gravada: preencha só para trocar" : "criada no Console da Anthropic"} />
+          </div>
+          <Button type="submit" disabled={!key.trim() || actions.saveAiKey.isPending}>
+            {actions.saveAiKey.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Conferir e gravar
+          </Button>
+          {ai.hasKey && <Button type="button" variant="ghost" className="text-destructive" onClick={() => setRemoving(true)}>Remover a chave</Button>}
+        </form>
+        {ai.hasKey && (
+          <p className="text-sm text-muted-foreground">
+            Consultas hoje: {formatNumber(ai.callsToday)} de {formatNumber(ai.maxCallsPerDay)}
+            {ai.lastAnswerUtc ? ` · última resposta às ${clock(ai.lastAnswerUtc)}` : ""}
+          </p>
+        )}
+        {ai.lastError && <p className="text-sm text-destructive">{ai.lastError}</p>}
+      </CardContent>
+      <Dialog open={removing} onOpenChange={setRemoving}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remover a chave do Claude?</DialogTitle>
+            <DialogDescription>A consulta é desligada em todas as docas. Para ligar de novo, será preciso cadastrar a chave outra vez.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemoving(false)}>Cancelar</Button>
+            <Button variant="destructive" disabled={actions.removeAiKey.isPending}
+              onClick={() => actions.removeAiKey.mutate(undefined, { onSuccess: () => setRemoving(false) })}>Remover</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+};
+
 const decisionText = (s: StayPhotoSetView): string | null => {
   switch (s.decision) {
     case "Joined": return s.decisionAutomatic ? "Tempos juntados automaticamente com a permanência anterior" : "Tempos juntados com a permanência anterior";
@@ -211,6 +298,8 @@ const StayCard = ({ stay, busy, onDecide, onOpen }: {
         {stay.suspect && <Badge className="bg-amber-500 text-white hover:bg-amber-500"><AlertTriangle className="mr-1 h-3 w-3" /> Possível troca</Badge>}
       </div>
       {stay.reasons.length > 0 && <ul className="mb-2 list-disc pl-5 text-xs text-muted-foreground">{stay.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+
+      {stay.aiVerdict && <p className="mb-2 text-xs text-muted-foreground">Claude: {aiVerdicts[stay.aiVerdict]}.{stay.aiReason ? ` ${stay.aiReason}` : ""}</p>}
 
       {stay.sameTruckPhotoId != null && entry && (
         <div className="mb-3 rounded-md bg-sky-50 p-2 dark:bg-sky-950/30">
@@ -293,7 +382,7 @@ const Photos = () => {
   return (
     <>
       <PageHeader title="Fotos"
-        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. Fotos só neste computador." />
+        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. As fotos ficam neste computador; só saem dele se a consulta ao Claude for ligada." />
 
       {photos.isLoading && <Loading />}
       {photos.error && <ErrorAlert error={photos.error} />}
@@ -323,7 +412,7 @@ const Photos = () => {
                       <TableCell>
                         {d.options ? d.cameraName ?? `Câmera ${d.options.cameraId}` : <span className="text-muted-foreground">não configurado</span>}
                         {d.options && <p className="text-xs text-muted-foreground">
-                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"}
+                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"} · {d.options.liveCheck ? "conferência ao vivo" : "sem conferência ao vivo"}{d.options.aiCheck ? " · Claude nas dúvidas" : ""}
                         </p>}
                       </TableCell>
                       <TableCell>
@@ -356,6 +445,8 @@ const Photos = () => {
           </CardContent>
         </Card>
       )}
+
+      {data && <AiCard ai={data.ai} />}
 
       <Card>
         <CardHeader>

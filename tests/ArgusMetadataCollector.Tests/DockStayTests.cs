@@ -206,4 +206,34 @@ public class DockStayTests
         Assert.Equal(HttpStatusCode.OK, csv.StatusCode);
         Assert.Equal("text/csv", csv.Content.Headers.ContentType?.MediaType);
     }
+
+    /// <summary>
+    /// Fotos que confirmam o caminhão mantêm a permanência numa queda maior que a tolerância, sem juntar o caminhão seguinte, que pode entrar
+    /// 63 s depois da saída (D05, 23/12/2026 04:17).
+    /// </summary>
+    [Fact]
+    public void Photo_proofs_bridge_a_long_drop_but_not_the_next_truck()
+    {
+        var start = new DateTime(2026, 12, 23, 7, 0, 0, DateTimeKind.Utc);
+        DockSample S(int second, int count) => new(start.AddSeconds(second), "1", count);
+        DateTime[] Proofs(params int[] seconds) => seconds.Select(x => start.AddSeconds(x)).ToArray();
+        var parameters = Parameters(60, 60);
+        // Uma leitura a cada 30 s, além das mudanças: sem silêncio da câmera.
+        int CountAt(int t) => t < 300 || t is >= 408 and < 600 or >= 663 and < 900 ? 1 : 0;
+        var samples = Enumerable.Range(0, 31).Select(i => i * 30).Concat(new[] { 408, 663 }).Order().Select(t => S(t, CountAt(t))).ToArray();
+
+        var stays = DockStayCalculator.Compute(1, "D05", samples, parameters, null, Proofs(310, 330, 350, 370, 390, 605)).Stays;
+        Assert.Equal(new[] { (0d, 605d), (663d, 900d) }, stays.Select(s => ((s.StartUtc - start).TotalSeconds, (s.EndUtc - start).TotalSeconds)));
+        Assert.Equal(3, DockStayCalculator.Compute(1, "D05", samples, parameters).Stays.Count);
+
+        // Ao vivo: a última confirmação vale por 30 s; depois, a doca libera e a saída é a última confirmação.
+        var live = samples.Where(x => x.TimeUtc <= start.AddSeconds(390)).ToArray();
+        var open = Assert.Single(DockStayCalculator.Compute(1, "D05", live, parameters, start.AddSeconds(400), Proofs(330, 355, 380)).Stays);
+        Assert.Equal((DockStayEnd.Open, start.AddSeconds(300), start.AddSeconds(400)), (open.End, open.EmptySinceUtc, open.EndUtc));
+        var closed = Assert.Single(DockStayCalculator.Compute(1, "D05", live, parameters, start.AddSeconds(411), Proofs(330, 355, 380)).Stays);
+        Assert.Equal((DockStayEnd.Closed, start.AddSeconds(380)), (closed.End, closed.EndUtc));
+
+        // Uma foto depois de a sequência se perder não reabre a permanência.
+        Assert.Equal(DockStayEnd.Closed, Assert.Single(DockStayCalculator.Compute(1, "D05", live, parameters, start.AddSeconds(400), Proofs(310, 395)).Stays).End);
+    }
 }

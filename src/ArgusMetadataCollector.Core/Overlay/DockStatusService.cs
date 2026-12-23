@@ -15,7 +15,8 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Overlay;
 /// <param name="Enabled">Falso quando desativada pelo usuário.</param>
 /// <param name="Level">Faixa atingida; nula = livre.</param>
 /// <param name="Elapsed">Tempo desde a entrada; nulo = livre.</param>
-public sealed record DockNow(bool HasData, bool Enabled, string? Level, TimeSpan? Elapsed)
+/// <param name="EmptySinceUtc">Com a doca ocupada, desde quando a câmera não detecta o veículo; nulo com ele detectado.</param>
+public sealed record DockNow(bool HasData, bool Enabled, string? Level, TimeSpan? Elapsed, DateTime? EmptySinceUtc = null)
 {
     public static readonly DockNow NoData = new(false, true, null, null);
 }
@@ -115,7 +116,7 @@ public class DockStatusService : IDockStatusService
             var elapsed = now - open.StartUtc;
             // Abaixo da primeira faixa a doca ainda é livre, como no painel.
             return DockStayCalculator.LevelOf(elapsed.TotalSeconds, levels) is { } level
-                ? new DockNow(true, true, level, elapsed)
+                ? new DockNow(true, true, level, elapsed, open.EmptySinceUtc)
                 : new DockNow(true, true, null, null);
         }
         // Depois de uma interrupção com a doca ocupada, só uma nova leitura diz se o veículo saiu.

@@ -448,6 +448,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AiCheck")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("AutoJoin")
                         .HasColumnType("INTEGER");
 
@@ -463,6 +466,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("LiveCheck")
                         .HasColumnType("INTEGER");
 
                     b.Property<double?>("RegionHeight")
@@ -488,6 +494,35 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("DockPhotoSettings");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockPresenceProof", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ByAi")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DockCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Score")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AtUtc");
+
+                    b.HasIndex("DockCode", "AtUtc");
+
+                    b.ToTable("DockPresenceProofs");
                 });
 
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockRecordingTrigger", b =>
@@ -886,6 +921,24 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("PeopleCounters");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PhotoAiKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("ProtectedApiKey")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PhotoAiKeys");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PlateDockLink", b =>
                 {
                     b.Property<int>("Id")
@@ -1177,6 +1230,14 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<int>("Id")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
+
+                    b.Property<string>("AiReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AiVerdict")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
 
                     b.Property<long?>("AlreadyPhotoId")
                         .HasColumnType("INTEGER");

@@ -105,6 +105,25 @@ public class StayPhotoTests
         public override DateTimeOffset GetUtcNow() => new(Now, TimeSpan.Zero);
     }
 
+    /// <summary>Claude simulado: devolve a resposta combinada e conta as consultas.</summary>
+    private sealed class FakePhotoAi : IPhotoAi
+    {
+        public PhotoAiAnswer Answer { get; set; } = new(PhotoAiVerdict.Uncertain, "Não dá para saber.");
+        public string? KeyProblem { get; set; }
+        public List<string> Keys { get; } = new();
+        public int Calls;
+
+        public Task<PhotoAiAnswer> CompareAsync(string apiKey, byte[] reference, byte[] current, PhotoRegion region)
+        {
+            Interlocked.Increment(ref Calls);
+            lock (Keys)
+                Keys.Add(apiKey);
+            return Task.FromResult(Answer);
+        }
+
+        public Task<string?> CheckKeyAsync(string apiKey, CancellationToken cancellationToken = default) => Task.FromResult(KeyProblem);
+    }
+
     /// <summary>Banco e câmera da doca D01 (cenário 1) simulados, com relógio manual.</summary>
     private sealed class Site : IAsyncDisposable
     {
@@ -113,6 +132,7 @@ public class StayPhotoTests
 
         public TestDatabase Db { get; private set; } = null!;
         public ManualTime Time { get; } = new();
+        public FakePhotoAi Ai { get; } = new();
         public int CameraId { get; private set; }
         public FakeAxisHttpsCamera Camera { get; private set; } = null!;
         public StayPhotoStore Store => Db.Provider.GetRequiredService<StayPhotoStore>();
@@ -120,7 +140,7 @@ public class StayPhotoTests
         public static async Task<Site> StartAsync()
         {
             var site = new Site();
-            site.Db = await TestDatabase.CreateAsync(new Dictionary<string, string?>(), s => s.AddSingleton<TimeProvider>(site.Time));
+            site.Db = await TestDatabase.CreateAsync(new Dictionary<string, string?>(), s => s.AddSingleton<TimeProvider>(site.Time).AddSingleton<IPhotoAi>(site.Ai));
             site.Camera = await FakeAxisHttpsCamera.StartAsync(site._certificate);
             await using var scope = site.Db.Scope();
             var ctx = scope.ServiceProvider.GetRequiredService<CollectorDbContext>();
@@ -170,8 +190,8 @@ public class StayPhotoTests
 
         public Task RunAsync() => UseAsync(async s => { await s.RunOnceAsync(); return true; });
         public async Task<DockPhotoView> D01Async() => (await UseAsync(s => s.GetAsync())).Docks.Single(d => d.DockCode == "D01");
-        public Task<PhotoOverview> ConfigureAsync(bool enabled = true, bool autoJoin = false) =>
-            UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled, null, autoJoin, 0.85)));
+        public Task<PhotoOverview> ConfigureAsync(bool enabled = true, bool autoJoin = false, bool liveCheck = false, bool aiCheck = false) =>
+            UseAsync(s => s.UpdateAsync("d01", new DockPhotoOptions(CameraId, enabled, null, autoJoin, 0.85, liveCheck, aiCheck)));
 
         public async Task<List<StayPhotoSet>> SetsAsync()
         {
@@ -465,6 +485,206 @@ public class StayPhotoTests
         var last = sets[2];
         Assert.Null(last.AlreadySinceUtc);                                       // o relance é de antes da saída do branco
         Assert.Null(last.SameTruckScore);                                        // branco × rosa: outro caminhão
+    }
+
+    // ---------- Conferência por foto antes de liberar a doca (1.0.30) ----------
+
+    /// <summary>Cor do piso na foto simulada: a vaga sem caminhão.</summary>
+    private static readonly SKColor EmptyBay = new(120, 120, 125);
+
+    private static async Task<List<DockPresenceProof>> ProofsAsync(Site site)
+    {
+        await using var scope = site.Db.Scope();
+        return await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockPresenceProofs.AsNoTracking().OrderBy(p => p.AtUtc).ToListAsync();
+    }
+
+    [Fact]
+    public async Task Photo_of_the_same_truck_keeps_the_dock_occupied_while_the_camera_misses_it()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        var arrival = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        for (var i = 0; i < 24; i++)                                             // 4 min sem detecção: nunca libera
+        {
+            await site.RunForAsync(TimeSpan.FromSeconds(10));
+            Assert.True((await site.D01Async()).Occupied);
+        }
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 1);
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        var leaving = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await site.D01Async()).Occupied);                          // com a vaga vazia na foto, libera no prazo de sempre
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.Equal((arrival, leaving), (set.StayStartUtc, set.StayEndUtc));
+        var proofs = await ProofsAsync(site);
+        Assert.True(proofs.Count >= 20);
+        Assert.All(proofs, p => Assert.True(p.AtUtc < leaving && p.Score >= 0.85));
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Another_truck_or_a_failed_photo_releases_the_dock_as_before(bool anotherTruck)
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var leaving = site.Time.Now;
+        if (anotherTruck)
+            site.Camera.SnapshotTruckColor = Pink;
+        else
+            site.Camera.SnapshotFailure = 500;
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await site.D01Async()).Occupied);
+        Assert.Empty(await ProofsAsync(site));
+        site.Camera.SnapshotFailure = null;
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(leaving, Assert.Single(await site.SetsAsync()).StayEndUtc);
+    }
+
+    [Fact]
+    public async Task Without_a_photo_of_the_parked_truck_the_dock_is_not_held()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = EmptyBay;                               // só uma foto antes da queda: sem par para confirmar
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(80), total: 0);
+        Assert.Empty(await ProofsAsync(site));
+        Assert.False((await site.D01Async()).Occupied);
+    }
+
+    // ---------- Claude nas dúvidas (1.0.30) ----------
+
+    private static async Task<Site> StartWithAiAsync(PhotoAiVerdict verdict, bool autoJoin = false, bool liveCheck = false)
+    {
+        var site = await Site.StartAsync();
+        site.Ai.Answer = new PhotoAiAnswer(verdict, "Mesma cabine e mesmo baú.");
+        await site.UseAsync(s => s.SetAiKeyAsync(" chave-de-teste "));
+        await site.ConfigureAsync(autoJoin: autoJoin, liveCheck: liveCheck, aiCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        return site;
+    }
+
+    [Fact]
+    public async Task Claude_key_is_checked_encrypted_and_required_to_turn_the_dock_on()
+    {
+        await using var site = await Site.StartAsync();
+        await Assert.ThrowsAsync<ArgumentException>(() => site.ConfigureAsync(aiCheck: true));
+        site.Ai.KeyProblem = "Chave recusada.";
+        await Assert.ThrowsAsync<ArgumentException>(() => site.UseAsync(s => s.SetAiKeyAsync("errada")));
+        Assert.False((await site.UseAsync(s => s.GetAsync())).Ai.HasKey);
+        site.Ai.KeyProblem = null;
+        var saved = await site.UseAsync(s => s.SetAiKeyAsync("chave-de-teste"));
+        Assert.Equal((true, "claude-opus-5-6"), (saved.Ai.HasKey, saved.Ai.Model));
+        await using (var scope = site.Db.Scope())
+        {
+            var stored = Assert.Single(await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().PhotoAiKeys.ToListAsync());
+            Assert.DoesNotContain("chave-de-teste", System.Text.Encoding.UTF8.GetString(stored.ProtectedApiKey));
+        }
+        Assert.True((await site.ConfigureAsync(aiCheck: true)).Docks.Single(d => d.DockCode == "D01").Options!.AiCheck);
+        var removed = await site.UseAsync(s => s.SetAiKeyAsync(null));
+        Assert.Equal((false, false), (removed.Ai.HasKey, removed.Docks.Single(d => d.DockCode == "D01").Options!.AiCheck));
+    }
+
+    [Fact]
+    public async Task Claude_confirms_the_truck_when_the_local_score_is_in_doubt()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.SameTruck, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        site.Camera.SnapshotTruckColor = Pink;                                   // a imagem muda: a nota cai abaixo de 0,85
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        for (var i = 0; i < 30; i++)
+        {
+            await site.RunForAsync(TimeSpan.FromSeconds(10));
+            Assert.True((await site.D01Async()).Occupied);
+        }
+        Assert.InRange(site.Ai.Calls, 2, 4);                                      // uma no começo e outra a cada 2 min, não uma por foto
+        Assert.All(site.Ai.Keys, k => Assert.Equal("chave-de-teste", k));
+        Assert.All(await ProofsAsync(site), p => Assert.True(p.ByAi));
+
+        site.Ai.Answer = new PhotoAiAnswer(PhotoAiVerdict.EmptyBay, "Vaga vazia.");  // na pergunta seguinte, corrige-se e a doca libera
+        await site.RunForAsync(TimeSpan.FromMinutes(4));
+        Assert.False((await site.D01Async()).Occupied);
+    }
+
+    [Theory]
+    [InlineData(PhotoAiVerdict.EmptyBay, 1)]
+    [InlineData(PhotoAiVerdict.DifferentTruck, 1)]
+    [InlineData(PhotoAiVerdict.Uncertain, 3)]
+    public async Task Any_other_answer_from_Claude_releases_the_dock_on_time(PhotoAiVerdict verdict, int maxCalls)
+    {
+        await using var site = await StartWithAiAsync(verdict, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromSeconds(70), total: 0);
+        Assert.False((await site.D01Async()).Occupied);
+        Assert.InRange(site.Ai.Calls, 1, maxCalls);
+        Assert.Empty(await ProofsAsync(site));
+    }
+
+    [Theory]
+    [InlineData(PhotoAiVerdict.SameTruck, true, StayDecision.Joined)]
+    [InlineData(PhotoAiVerdict.SameTruck, false, StayDecision.None)]
+    [InlineData(PhotoAiVerdict.DifferentTruck, true, StayDecision.None)]
+    public async Task Claude_reviews_two_stays_that_the_local_score_does_not_settle(PhotoAiVerdict verdict, bool autoJoin, StayDecision expected)
+    {
+        await using var site = await StartWithAiAsync(verdict, autoJoin);
+        await TwoStaysAsync(site, Pink);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        var second = (await site.SetsAsync())[1];
+        Assert.Equal((1, verdict.ToString(), "Mesma cabine e mesmo baú."), (site.Ai.Calls, second.AiVerdict, second.AiReason));
+        Assert.Equal(expected, second.Decision);
+        Assert.Equal(verdict == PhotoAiVerdict.SameTruck, second.SameTruckScore is not null && second.PreviousEndUtc is not null);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Clear_scores_and_docks_without_the_option_do_not_call_Claude(bool autoJoin)
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.SameTruck, autoJoin, liveCheck: true);
+        await TwoStaysAsync(site, White);
+        Assert.Equal(0, site.Ai.Calls);
+        await site.ConfigureAsync(liveCheck: true);
+        await TwoStaysAsync(site, Pink);
+        Assert.Equal(0, site.Ai.Calls);
+    }
+
+    /// <summary>
+    /// As fotos de uma presença com menos de 1 min não vão para a permanência seguinte. Caso real da D05 em 23/12/2026: a presença das 03:12
+    /// ficou com as fotos na permanência das 03:13.
+    /// </summary>
+    [Fact]
+    public async Task Photos_of_a_short_presence_are_not_given_to_the_next_stay()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync();
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(80), total: 0);
+        var arrival = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+
+        var sets = await site.SetsAsync();
+        Assert.Equal(2, sets.Count);
+        Assert.Null(sets[0].Level);
+        Assert.Equal(arrival, sets[1].StayStartUtc);
+        Assert.NotNull(sets[1].Level);
     }
 
     /// <summary>Contra um Postgres real (ARGUS_TEST_PG): a decisão vai para argus.stay_decisions e desfazer a desativa.</summary>

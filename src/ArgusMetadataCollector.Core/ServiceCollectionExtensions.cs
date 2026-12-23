@@ -102,6 +102,7 @@ public static class ServiceCollectionExtensions
         services.AddSingleton<Recording.RecordingTriggerRuntime>();
         services.AddScoped<Recording.IRecordingTriggerService, Recording.RecordingTriggerService>();
         services.AddSingleton<Photos.StayPhotoRuntime>();
+        services.AddSingleton<Photos.IPhotoAi, Photos.ClaudePhotoAi>();
         services.AddScoped<Photos.IStayPhotoService, Photos.StayPhotoService>();
         services.AddSingleton<PlateTriggerState>();
         services.AddScoped<IPlateService, PlateService>();

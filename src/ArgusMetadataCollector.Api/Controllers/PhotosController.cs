@@ -47,9 +47,31 @@ tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `stor
         _logger.LogInformation("PUT /api/photos/docks/{Dock} | câmera={CameraId} ligado={Enabled} | TraceId={TraceId}",
             dockCode, request.CameraId, request.Enabled, CurrentTraceId);
         var region = PhotoRegion.From(request.RegionX, request.RegionY, request.RegionWidth, request.RegionHeight);
-        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled, region, request.AutoJoin, request.AutoJoinThreshold),
+        return Ok(Success(await _photos.UpdateAsync(dockCode, new DockPhotoOptions(request.CameraId, request.Enabled, region, request.AutoJoin, request.AutoJoinThreshold, request.LiveCheck, request.AiCheck),
                 cancellationToken),
             request.Enabled ? "Fotos da doca salvas." : "Fotos da doca desligadas."));
+    }
+
+    [HttpPut("ai/key")]
+    [SwaggerOperation(Summary = "Grava a chave da API do Claude", Description = "Confere a chave com a Anthropic, sem custo, e a grava cifrada.",
+        OperationId = "SetPhotoAiKey")]
+    [ProducesResponseType(typeof(ApiResponse<PhotoOverview>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ApiResponse<object>), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> SetAiKeyAsync([FromBody] PhotoAiKeyRequest request, CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("PUT /api/photos/ai/key | TraceId={TraceId}", CurrentTraceId);
+        if (string.IsNullOrWhiteSpace(request.ApiKey))
+            throw new ArgumentException("Informe a chave da API.");
+        return Ok(Success(await _photos.SetAiKeyAsync(request.ApiKey, cancellationToken), "Chave conferida e gravada."));
+    }
+
+    [HttpDelete("ai/key")]
+    [SwaggerOperation(Summary = "Apaga a chave da API do Claude", Description = "Também desliga a consulta em todas as docas.", OperationId = "RemovePhotoAiKey")]
+    [ProducesResponseType(typeof(ApiResponse<PhotoOverview>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> RemoveAiKeyAsync(CancellationToken cancellationToken)
+    {
+        _logger.LogInformation("DELETE /api/photos/ai/key | TraceId={TraceId}", CurrentTraceId);
+        return Ok(Success(await _photos.SetAiKeyAsync(null, cancellationToken), "Chave removida."));
     }
 
     [HttpDelete("docks/{dockCode}")]

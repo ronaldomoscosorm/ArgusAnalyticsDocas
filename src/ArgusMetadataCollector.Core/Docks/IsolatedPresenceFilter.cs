@@ -11,6 +11,12 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
 /// estão dentro da tolerância. Pelo mesmo motivo o filtro não separa uma troca de veículos em que todas as pausas são menores que a
 /// tolerância: a contagem sozinha não distingue os dois casos.
 /// </para>
+/// <para>
+/// Relances seguidos, com menos de <see cref="DockStayParameters.IsolatedGapSeconds"/> entre um e outro, são avaliados juntos quando o
+/// conjunto dura até <see cref="DockStayParameters.IsolatedClusterSeconds"/>: uma empilhadeira pode ser vista duas vezes ao passar
+/// (D05, 23/12/2026 05:27: dois relances de 1 s em 9 s acenderam o Amarelo com a vaga vazia) Só vale com a vaga vazia
+/// há mais que a tolerância: no mesmo dia, às 00:47:08, três relances seguidos eram o caminhão saindo.
+/// </para>
 /// </remarks>
 public static class IsolatedPresenceFilter
 {
@@ -51,17 +57,27 @@ public static class IsolatedPresenceFilter
         // Fim da última presença válida; antes dela, desde quando a vaga está vazia nos dados (desconhecido se os dados começam ocupados).
         DateTime? lastValidEnd = firstEmpty;
         var known = firstEmpty is not null;
+        var cluster = TimeSpan.FromSeconds(Math.Max(0, parameters.IsolatedClusterSeconds));
         for (var i = 0; i < runs.Count; i++)
         {
             var (start, stop) = runs[i];
             if (stop is not { } runEnd)
                 break; // presença em andamento
+            // Último relance do conjunto que começa neste. Só com a vaga já livre: os relances logo depois de um caminhão podem ser ele saindo.
+            var tail = i;
+            while (runEnd - start < shortest && known && start - lastValidEnd!.Value >= tolerance && tail + 1 < runs.Count && runs[tail + 1].End is { } nextEnd
+                   && nextEnd - runs[tail + 1].Start < shortest && runs[tail + 1].Start - runs[tail].End!.Value < isolation
+                   && nextEnd - start <= cluster)
+                tail++;
+            var tailEnd = runs[tail].End!.Value;
             var before = known ? start - lastValidEnd!.Value : TimeSpan.Zero;
-            var after = (i + 1 < runs.Count ? runs[i + 1].Start : end) - runEnd;
+            var after = (tail + 1 < runs.Count ? runs[tail + 1].Start : end) - tailEnd;
             var isolated = runEnd - start < shortest && before >= isolation && after >= isolation;
             if (isolated && (before >= tolerance || after >= tolerance))
             {
-                ignored.Add((start, runEnd));
+                for (; i < tail; i++)
+                    ignored.Add((runs[i].Start, runs[i].End!.Value));
+                ignored.Add((runs[tail].Start, tailEnd));
                 continue;
             }
             lastValidEnd = runEnd;
