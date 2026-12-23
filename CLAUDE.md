@@ -81,6 +81,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `uniao-manual.sql` | `org.stay_joins`, `org.list_stays`, `org.join_stay`: união manual no SQL Editor | **Aplicado** em 22/12/2026 |
 | `decisoes-permanencias.sql` | `argus.stay_decisions`: decisões do Collector 1.0.28 (juntar / ajustar a entrada) aplicadas pela view | **Aplicado** em 22/12/2026 |
 | `fotos-permanencias.sql` | `argus.stay_photos` e `fotos_permanencia`: fotos do Collector 1.0.31 para o painel, só com login e acesso ao site, por 90 dias | **Aplicado** em 23/12/2026 |
+| `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Pendente**, preparado em 23/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -153,7 +154,8 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   (`UploadPending`) e aparece na tela **Fotos**.
 - As fotos ficam em `bytea` no próprio banco, não no Storage. Why: o coletor já tem a conexão da réplica e não precisa de outra chave. Cerca de 17 MB por dia
   por doca, 1,5 GB em 90 dias.
-- `fotos_permanencia` exige `org.user_access` ao site. Não usar `org.visible_collectors()` ali: ela mostra o site do painel aberto a quem não tem acesso.
+- `fotos_permanencia` exige `org.user_access` ao site. O `docs/fotos-visitante.sql` troca essa regra por `org.visible_collectors()` e libera o visitante, só no
+  site do painel aberto. Why: decisão do usuário em 23/12/2026, sem login por enquanto. Rodar `fotos-permanencias.sql` de novo volta a exigir login.
 - Testes contra Postgres: `ARGUS_TEST_PG_FOTOS` (banco com o script aplicado) e `ARGUS_TEST_PG` (outro banco: os testes apagam o esquema `argus`).
 
 ## Conferência por foto antes de liberar a doca (coletor 1.0.30)
