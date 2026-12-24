@@ -160,6 +160,11 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Preferir o botão **Separar** a corrigir por SQL: a decisão gravada direto no banco não aparece na tela Fotos, e faltam no painel a foto de saída do
   primeiro caminhão e a de entrada do segundo. Foi o caso da D05 acima, corrigida por SQL em 23/12/2026.
 - Primeira separação automática em caso real: D05 em 24/12/2026, vazio de 29 s (00:25:39 a 00:26:08). O usuário confirmou que eram dois caminhões.
+- Empilhadeira contada como caminhão na entrada (a câmera a classifica como `truck`): D05 em 24/12/2026, detecções de 1 a 5 s desde 02:47:17, vaga vazia
+  por 36 s e o caminhão real às 02:48:30. Corrigir com **Separar** no vazio: o trecho da empilhadeira vira "Não é caminhão" pelo tempo mínimo.
+- **Proposta da 1.0.35, adiada pelo usuário em 24/12/2026 (não implementar sem pedido):** corrigir sozinho essa entrada, decidindo pela foto do início;
+  na dúvida, Claude ou o administrador. Não usar só o tempo: em 23/12/2026, 15:34:57, a detecção curta era o caminhão entrando. Desde 19/12, cerca de
+  22 de 140 permanências da D05 começam com esse padrão. Testar antes com as fotos guardadas.
 
 ## Fotos no Supabase para o painel (coletor 1.0.31)
 
