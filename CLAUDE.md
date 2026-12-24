@@ -23,7 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência. Nenhuma separação automática em caso real até a instalação.
+- **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
     1.0.20: tipo de aparelho (câmera ou sinalizador). 1.0.21: envio leve da situação das docas ao Supabase a cada 5 s.
@@ -157,6 +157,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Depois de `separar-caminhoes.sql`, **não rodar** `decisoes-permanencias.sql`, `uniao-manual.sql` nem `juntar-pedacos-90s.sql`: a view perde a separação.
 - As fotos são reenviadas por caminhão (`StayPhotoUploader.PiecesOf`): a de antes do vazio é a última do primeiro, e a de depois, a entrada do segundo.
 - Os dados do coletor e o tempo real (sinalizador e overlay) não mudam: a separação vale no painel depois que a permanência termina.
+- Preferir o botão **Separar** a corrigir por SQL: a decisão gravada direto no banco não aparece na tela Fotos, e faltam no painel a foto de saída do
+  primeiro caminhão e a de entrada do segundo. Foi o caso da D05 acima, corrigida por SQL em 23/12/2026.
+- Primeira separação automática em caso real: D05 em 24/12/2026, vazio de 29 s (00:25:39 a 00:26:08). O usuário confirmou que eram dois caminhões.
 
 ## Fotos no Supabase para o painel (coletor 1.0.31)
 
