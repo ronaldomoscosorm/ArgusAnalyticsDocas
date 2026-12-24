@@ -180,6 +180,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - As fotos `LastSeen` e `Leaving` de cada queda dos últimos 10 min ficam guardadas, e a finalização escolhe pela saída registrada (1.0.35). Why: em
   24/12/2026 o caminhão saiu da D05 às 05:46:19, e um relance de 1 s às 05:47:08 trocou a foto dele por uma da vaga vazia. A finalização passa
   `AsOfUtc` ao cálculo: sem isso, o relance ainda não contava como isolado e empurrava o fim gravado nas fotos.
+- **Em aberto (24/12/2026):** a permanência da D05 das 06:03:41 às 07:05:55 ficou sem a foto do fim. Tudo indica que nenhuma foto foi obtida das
+  06:04 às 07:05, com a detecção normal; a causa não foi confirmada. Procurar no log do coletor "foto não tirada". A 1.0.35 não trata esse caso.
+- A imagem mostra "EM USO" por cerca de 60 s depois da saída (tolerância), e um relance nesse intervalo reinicia a espera. A saída registrada é a certa.
 - Durante a permanência há uma foto a cada 5 s só na memória (as 5 últimas); vão para o disco apenas a de antes e a de depois da queda. Why: a periódica é
   de 60 em 60 s, e em 23/12 a última ficou 54 s antes da saída. A doca só aparece ocupada 30 s depois da detecção: para a chegada, usar `DockNow.OpenSinceUtc`.
 - `StayPhotoUploadWorker` envia a cada 30 s, fora do ciclo das capturas. Why: internet lenta não pode atrasar a conferência ao vivo. Falha mantém a fila
@@ -188,6 +191,8 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   por doca, 1,5 GB em 90 dias.
 - `fotos_permanencia` exige `org.user_access` ao site. O `docs/fotos-visitante.sql` troca essa regra por `org.visible_collectors()` e libera o visitante, só no
   site do painel aberto. Why: decisão do usuário em 23/12/2026, sem login por enquanto. Rodar `fotos-permanencias.sql` de novo volta a exigir login.
+- Nos testes com Postgres, usar um banco por classe (`PlateTests`, `ReplicationTests`, `ShiftTests`, `IndicatorShiftTests`) e incluir `Password=x` na conexão.
+  Why: em paralelo no mesmo banco, uma classe apaga o esquema da outra e os testes falham sem haver erro no código.
 - Testes contra Postgres: `ARGUS_TEST_PG_FOTOS` (banco com o script aplicado) e `ARGUS_TEST_PG` (outro banco: os testes apagam o esquema `argus`).
 
 ## Conferência por foto antes de liberar a doca (coletor 1.0.30)
