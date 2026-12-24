@@ -6,8 +6,8 @@ public class StayPhotoSettings
     /// <summary>Pasta das fotos; relativa à pasta do serviço (padrão <c>data/photos</c>).</summary>
     public string Directory { get; set; } = "data/photos";
 
-    /// <summary>Intervalo de verificação das docas (padrão 10 s).</summary>
-    public int UpdateIntervalSeconds { get; set; } = 10;
+    /// <summary>Intervalo de verificação das docas (padrão 5 s): quanto menor, mais perto da chegada e da saída saem as fotos.</summary>
+    public int UpdateIntervalSeconds { get; set; } = 5;
 
     /// <summary>Intervalo entre fotos enquanto a doca está ocupada (padrão 60 s).</summary>
     public int CaptureIntervalSeconds { get; set; } = 60;
@@ -44,6 +44,27 @@ public class StayPhotoSettings
 
     /// <summary>Nota de semelhança (0 a 1) a partir da qual duas fotos mostram o mesmo caminhão (padrão 0,68; nas fotos da D05 de 21-22/12/2026: mesmo caminhão 0,71 a 0,99, diferentes ou doca vazia 0,28 a 0,65).</summary>
     public double SimilarityThreshold { get; set; } = 0.68;
+
+    /// <summary>Semelhança só de cor abaixo da qual os caminhões de antes e depois de um vazio são diferentes e a permanência é separada sozinha (padrão 0,70; 0 desliga). Nas fotos da D05: mesmo caminhão 0,75 a 0,96; branco e amarelo 0,61 a 0,66; dois brancos diferentes 0,77 a 0,91, que a cor não distingue.</summary>
+    public double SwapColorThreshold { get; set; } = 0.70;
+
+    /// <summary>Conferência ao vivo: nota mínima para a foto confirmar que o caminhão continua na vaga (padrão 0,85; nas fotos da D05 de 23/12/2026, caminhões diferentes chegaram a 0,80 e a vaga vazia a 0,69).</summary>
+    public double LiveCheckThreshold { get; set; } = 0.85;
+
+    /// <summary>Conferência ao vivo: intervalo entre fotos enquanto a câmera não detecta o caminhão (padrão 10 s).</summary>
+    public int LiveCheckIntervalSeconds { get; set; } = 10;
+
+    /// <summary>Conferência ao vivo: tempo máximo sem detecção em que as fotos mantêm a doca ocupada (padrão 15 min; a maior perda medida foi de 7 min 36 s).</summary>
+    public int LiveCheckMaxMinutes { get; set; } = 15;
+
+    /// <summary>Modelo do Claude consultado nas dúvidas. A chave fica cifrada no banco local, pela tela Fotos.</summary>
+    public string AiModel { get; set; } = "claude-opus-5-6";
+
+    /// <summary>Tempo limite de cada consulta ao Claude (padrão 20 s).</summary>
+    public int AiTimeoutSeconds { get; set; } = 20;
+
+    /// <summary>Máximo de consultas ao Claude por dia, somando as docas (padrão 200). Ao chegar nele, vale a regra sem IA até o dia seguinte.</summary>
+    public int AiMaxCallsPerDay { get; set; } = 200;
 
     /// <summary>Intervalo máximo entre duas permanências para marcar "provável mesmo caminhão" (padrão 15 min).</summary>
     public int SameTruckWindowMinutes { get; set; } = 15;

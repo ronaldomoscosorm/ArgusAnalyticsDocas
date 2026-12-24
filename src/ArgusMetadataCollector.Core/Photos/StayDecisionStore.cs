@@ -4,14 +4,14 @@ using NpgsqlTypes;
 namespace RMTecnologia.ArgusMetadataCollector.Core.Photos;
 
 /// <summary>Uma decisão do administrador como fica no Supabase (<c>argus.stay_decisions</c>).</summary>
-/// <param name="Kind"><c>join</c> (continua a anterior) ou <c>start</c> (nova entrada).</param>
+/// <param name="Kind"><c>join</c> (continua a anterior), <c>start</c> (nova entrada) ou <c>split</c> (o primeiro caminhão saiu em PreviousEndUtc e o segundo entrou em NewStartUtc).</param>
 public sealed record RemoteStayDecision(int CameraId, string DockCode, DateTime StayStartUtc, string Kind, DateTime? PreviousEndUtc, DateTime? NewStartUtc,
     bool Automatic, double? Score, DateTime DecidedAtUtc);
 
-/// <summary>Grava as decisões de junção e de entrada no Supabase. O painel aplica as ativas (<c>docs/decisoes-permanencias.sql</c>).</summary>
+/// <summary>Grava as decisões de junção, de entrada e de separação no Supabase. O painel aplica as ativas (<c>docs/decisoes-permanencias.sql</c>).</summary>
 public sealed class StayDecisionStore
 {
-    public static readonly string[] Kinds = { "join", "start" };
+    public static readonly string[] Kinds = { "join", "start", "split" };
 
     private readonly NpgsqlDataSource _dataSource;
     private readonly Guid _collectorId;
@@ -27,6 +27,16 @@ public sealed class StayDecisionStore
         await using var command = _dataSource.CreateCommand("""
             select to_regclass('argus.stay_decisions') is not null
                 and has_table_privilege('argus.stay_decisions', 'SELECT, INSERT, UPDATE')
+            """);
+        return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
+    }
+
+    /// <summary>O banco já aceita e aplica as separações (<c>docs/separar-caminhoes.sql</c>)?</summary>
+    public async Task<bool> CanSplitAsync(CancellationToken cancellationToken)
+    {
+        await using var command = _dataSource.CreateCommand("""
+            select exists (select 1 from pg_constraint where conrelid = to_regclass('argus.stay_decisions') and contype = 'c'
+                           and pg_get_constraintdef(oid) like '%split%')
             """);
         return (bool)(await command.ExecuteScalarAsync(cancellationToken))!;
     }

@@ -17,12 +17,33 @@ public class UpdateDockPhotoRequest
     public bool AutoJoin { get; set; }
 
     public double AutoJoinThreshold { get; set; } = 0.85;
+
+    /// <summary>Confere por foto se o caminhão continua na vaga antes de liberar a doca.</summary>
+    public bool LiveCheck { get; set; }
+
+    /// <summary>Consulta o Claude nas dúvidas. Envia o recorte da vaga para a Anthropic; exige a chave gravada.</summary>
+    public bool AiCheck { get; set; }
+
+    /// <summary>Envia as fotos de entrada e saída ao Supabase, para o painel.</summary>
+    public bool CloudUpload { get; set; }
+}
+
+public class PhotoAiKeyRequest
+{
+    /// <summary>Chave da API do Claude. Só é usada para gravar: nunca volta nas respostas nem vai para o log.</summary>
+    public string ApiKey { get; set; } = string.Empty;
 }
 
 public class StayDecisionRequest
 {
     /// <summary><c>Join</c>, <c>KeepSeparate</c>, <c>AdjustStart</c>, <c>KeepStart</c> ou <c>Undo</c>.</summary>
     public RMTecnologia.ArgusMetadataCollector.Core.Photos.StayDecisionAction Action { get; set; }
+}
+
+public class StaySwapDecisionRequest
+{
+    /// <summary><c>Split</c>, <c>Keep</c> ou <c>Undo</c>.</summary>
+    public RMTecnologia.ArgusMetadataCollector.Core.Photos.StaySwapAction Action { get; set; }
 }
 
 public class StayPhotoFilterRequest

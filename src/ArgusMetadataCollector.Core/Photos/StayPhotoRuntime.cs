@@ -67,6 +67,38 @@ public sealed class StayPhotoRuntime : IDisposable
 
     internal DateTime? LastCleanupUtc { get; set; }
 
+    /// <summary>Consultas ao Claude sobre permanências já encerradas, por conjunto de fotos. Um reinício as descarta: a marcação fica para o administrador.</summary>
+    internal ConcurrentDictionary<int, StayReview> Reviews { get; } = new();
+
+    /// <summary>Consultas ao Claude sobre possíveis trocas dentro de uma permanência, por <c>StaySwap.Id</c>.</summary>
+    internal ConcurrentDictionary<int, Task<PhotoAiAnswer>> SwapReviews { get; } = new();
+
+    /// <summary>Por que o último envio de fotos ao Supabase falhou; nulo se funcionou.</summary>
+    internal string? UploadError { get; set; }
+    internal DateTime? LastUploadUtc { get; set; }
+
+    internal DateOnly AiDay { get; private set; }
+    internal int AiCalls { get; private set; }
+    internal DateTime? AiLastAnswerUtc { get; set; }
+    internal string? AiLastError { get; set; }
+
+    /// <summary>Consultas feitas em <paramref name="today"/>.</summary>
+    internal int AiCallsOn(DateOnly today) => AiDay == today ? AiCalls : 0;
+
+    /// <summary>Reserva uma consulta do dia; falso no limite.</summary>
+    internal bool TryUseAi(DateOnly today, int max)
+    {
+        if (AiDay != today)
+            (AiDay, AiCalls) = (today, 0);
+        if (AiCalls >= max)
+            return false;
+        AiCalls++;
+        return true;
+    }
+
+    /// <summary>Pergunta em andamento sobre a permanência <paramref name="PreviousSetId"/> e a seguinte.</summary>
+    internal sealed record StayReview(Task<PhotoAiAnswer> Answer, int PreviousSetId, DateTime PreviousEndUtc, double Score);
+
     /// <summary>Último envio de decisões ao Supabase; sem conexão, tenta de novo no máximo a cada minuto.</summary>
     internal DateTime? LastSyncAttemptUtc { get; set; }
 
@@ -75,6 +107,46 @@ public sealed class StayPhotoRuntime : IDisposable
         public int Failures { get; set; }
         public string? LastError { get; set; }
         public DateTime? NextAttemptUtc { get; set; }
+
+        /// <summary>Foto do caminhão entrando, à espera de a doca ser dada como ocupada.</summary>
+        public (DateTime SinceUtc, Moment Photo)? Arrival { get; set; }
+
+        /// <summary>Últimas fotos da permanência, só em memória: quando a detecção cai, dizem como estava a vaga segundos antes e depois.</summary>
+        public List<Moment> Recent { get; } = new();
+
+        /// <summary>Queda da detecção que já tem a foto do caminhão saindo.</summary>
+        public DateTime? LeavingGapUtc { get; set; }
+
+        /// <summary>Queda em conferência ao vivo.</summary>
+        public LiveGap? Gap { get; set; }
+    }
+
+    /// <param name="Stored">Já está gravada entre as fotos da permanência.</param>
+    internal sealed record Moment(DateTime AtUtc, byte[] Bytes, bool Stored = false);
+
+    /// <summary>Queda de detecção sendo conferida por foto.</summary>
+    /// <param name="EmptySinceUtc">Desde quando a câmera não detecta o caminhão.</param>
+    /// <param name="Reference">Foto do caminhão parado, de antes da queda; nula sem uma foto confiável.</param>
+    internal sealed record LiveGap(DateTime EmptySinceUtc, byte[]? Reference)
+    {
+        /// <summary>Uma foto confirmou o caminhão depois da última foto de saída: a próxima que não o mostrar é a dele saindo.</summary>
+        public bool LeavingPending { get; set; }
+
+        public DateTime? LastCheckUtc { get; set; }
+
+        /// <summary>Última foto que confirmou o caminhão nesta queda.</summary>
+        public byte[]? LastConfirmed { get; set; }
+
+        /// <summary>Pergunta ao Claude em andamento e a foto a que ela se refere.</summary>
+        public (Task<PhotoAiAnswer> Answer, byte[] Photo, DateTime AtUtc, double Score)? Question { get; set; }
+
+        /// <summary>Última vez que o Claude confirmou o caminhão nesta queda.</summary>
+        public DateTime? AiConfirmedUtc { get; set; }
+
+        /// <summary>O Claude já disse que não é o mesmo caminhão, ou não soube responder por três vezes.</summary>
+        public bool AiClosed { get; set; }
+        public int AiUnanswered { get; set; }
+        public bool Logged { get; set; }
     }
 
     internal AxisSnapshotClient? Client(int cameraId, string fingerprint) =>

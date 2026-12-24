@@ -195,6 +195,7 @@ public static class ReplicaSchema
             primary key (collector_id, id));
 
         -- Decisões do administrador na tela Fotos (coletor 1.0.28+): juntar os tempos ou ajustar a entrada. Ver docs/decisoes-permanencias.sql.
+        -- O tipo split só entra por docs/separar-caminhoes.sql, junto com a view que o aplica: o coletor confere por esta restrição.
         create table if not exists argus.stay_decisions (
             collector_id uuid not null,
             camera_id int not null,

@@ -448,6 +448,9 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("AiCheck")
+                        .HasColumnType("INTEGER");
+
                     b.Property<bool>("AutoJoin")
                         .HasColumnType("INTEGER");
 
@@ -457,12 +460,18 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<int>("CameraId")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("CloudUpload")
+                        .HasColumnType("INTEGER");
+
                     b.Property<string>("DockCode")
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("TEXT");
 
                     b.Property<bool>("Enabled")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("LiveCheck")
                         .HasColumnType("INTEGER");
 
                     b.Property<double?>("RegionHeight")
@@ -488,6 +497,35 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .IsUnique();
 
                     b.ToTable("DockPhotoSettings");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockPresenceProof", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("ByAi")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("DockCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.Property<double>("Score")
+                        .HasColumnType("REAL");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AtUtc");
+
+                    b.HasIndex("DockCode", "AtUtc");
+
+                    b.ToTable("DockPresenceProofs");
                 });
 
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockRecordingTrigger", b =>
@@ -886,6 +924,24 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("PeopleCounters");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PhotoAiKey", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<byte[]>("ProtectedApiKey")
+                        .IsRequired()
+                        .HasColumnType("BLOB");
+
+                    b.Property<DateTime>("UpdatedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("PhotoAiKeys");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.PlateDockLink", b =>
                 {
                     b.Property<int>("Id")
@@ -1178,6 +1234,14 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("INTEGER");
 
+                    b.Property<string>("AiReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AiVerdict")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
                     b.Property<long?>("AlreadyPhotoId")
                         .HasColumnType("INTEGER");
 
@@ -1254,15 +1318,89 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Property<bool>("Suspect")
                         .HasColumnType("INTEGER");
 
+                    b.Property<bool>("SwapsChecked")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<bool>("UploadPending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime?>("UploadedAtUtc")
+                        .HasColumnType("TEXT");
+
                     b.HasKey("Id");
 
                     b.HasIndex("DecisionPending");
 
                     b.HasIndex("FinalizedAtUtc");
 
+                    b.HasIndex("UploadPending");
+
                     b.HasIndex("DockCode", "StayStartUtc");
 
                     b.ToTable("StayPhotoSets");
+                });
+
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StaySwap", b =>
+                {
+                    b.Property<int>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("AfterPhotoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("AiReason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("AiVerdict")
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Automatic")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<long?>("BeforePhotoId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<double?>("ColorScore")
+                        .HasColumnType("REAL");
+
+                    b.Property<DateTime?>("DecidedAtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("Error")
+                        .HasMaxLength(500)
+                        .HasColumnType("TEXT");
+
+                    b.Property<DateTime>("FromUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<bool>("Pending")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<string>("Reason")
+                        .HasMaxLength(300)
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("State")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("TEXT");
+
+                    b.Property<int>("StayPhotoSetId")
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("ToUtc")
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("Pending");
+
+                    b.HasIndex("StayPhotoSetId");
+
+                    b.ToTable("StaySwaps");
                 });
 
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.CameraCredential", b =>
@@ -1478,6 +1616,17 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.Navigation("Set");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StaySwap", b =>
+                {
+                    b.HasOne("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StayPhotoSet", "Set")
+                        .WithMany("Swaps")
+                        .HasForeignKey("StayPhotoSetId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+
+                    b.Navigation("Set");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.MetadataEvent", b =>
                 {
                     b.Navigation("Items");
@@ -1491,6 +1640,8 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.StayPhotoSet", b =>
                 {
                     b.Navigation("Photos");
+
+                    b.Navigation("Swaps");
                 });
 #pragma warning restore 612, 618
         }

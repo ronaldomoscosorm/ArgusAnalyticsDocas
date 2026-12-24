@@ -3,7 +3,7 @@ import type { PointerEvent as ReactPointerEvent } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { AlertTriangle, Camera, Clock, Link2, Loader2, Settings2, Trash2, Undo2 } from "lucide-react";
+import { AlertTriangle, Camera, Clock, Link2, Loader2, Scissors, Settings2, Trash2, Undo2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -18,7 +18,7 @@ import { usePhotoActions, usePhotos, useStayPhotos } from "@/hooks/usePhotos";
 import { collectorApi } from "@/lib/collectorApi";
 import { formatBytes, formatDuration, formatNumber, formatUtcBR } from "@/lib/dateBR";
 import type {
-  DockPhotoView, PhotoOverview, PhotoRegion, StayDecisionAction, StayPhotoFilter, StayPhotoKind, StayPhotoSetView,
+  DockPhotoView, PhotoAiVerdict, PhotoAiView, PhotoOverview, PhotoRegion, StayDecisionAction, StayPhotoFilter, StayPhotoKind, StayPhotoSetView, StaySwapAction, StaySwapView,
 } from "@/lib/types";
 
 const states: Record<DockPhotoView["state"], { label: string; variant: "default" | "destructive" | "outline" | "secondary" }> = {
@@ -28,7 +28,7 @@ const states: Record<DockPhotoView["state"], { label: string; variant: "default"
   Failed: { label: "com falha", variant: "destructive" },
 };
 
-const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Exit: "Saída", Suspect: "Possível troca" };
+const kinds: Record<StayPhotoKind, string> = { Pending: "Em andamento", Entry: "Entrada", Parked: "Parado", Exit: "Última na vaga", Arriving: "Entrando", LastSeen: "Antes de sair", Leaving: "Saindo", Suspect: "Possível troca" };
 
 const filters: { value: StayPhotoFilter; label: string }[] = [
   { value: "marked", label: "Com marcação ou decisão" },
@@ -46,6 +46,9 @@ const score = (n: number | null) => (n == null ? "" : n.toLocaleString("pt-BR", 
 const schema = z.object({
   cameraId: z.string().min(1, "Escolha a câmera."),
   enabled: z.boolean(),
+  liveCheck: z.boolean(),
+  aiCheck: z.boolean(),
+  cloudUpload: z.boolean(),
   autoJoin: z.boolean(),
   autoJoinThreshold: z.coerce.number().min(0.5, "De 0,50 a 0,99.").max(0.99, "De 0,50 a 0,99."),
 });
@@ -96,6 +99,9 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
     defaultValues: {
       cameraId: String(dock.options?.cameraId ?? overview.cameras[0]?.cameraId ?? ""),
       enabled: dock.options?.enabled ?? true,
+      liveCheck: dock.options?.liveCheck ?? true,
+      aiCheck: dock.options?.aiCheck ?? false,
+      cloudUpload: dock.options?.cloudUpload ?? false,
       autoJoin: dock.options?.autoJoin ?? false,
       autoJoinThreshold: dock.options?.autoJoinThreshold ?? 0.85,
     },
@@ -105,7 +111,7 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
   const autoJoin = form.watch("autoJoin");
   const submit = form.handleSubmit((v) => actions.save.mutate({
     dockCode: dock.dockCode, cameraId: Number(v.cameraId), enabled: v.enabled, region: region && region.width > 0.02 && region.height > 0.02 ? region : null,
-    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold,
+    autoJoin: v.autoJoin, autoJoinThreshold: v.autoJoinThreshold, liveCheck: v.liveCheck, aiCheck: v.aiCheck, cloudUpload: v.cloudUpload,
   }, { onSuccess: onClose }));
 
   return (
@@ -140,6 +146,44 @@ const PhotoForm = ({ dock, overview, onClose }: { dock: DockPhotoView; overview:
         </div>
         <RegionEditor photo={photo} region={region} fallback={overview.defaultRegion} onChange={setRegion} />
         {!dock.options && <p className="text-xs text-muted-foreground">Salve a câmera primeiro para tirar a foto e desenhar a região.</p>}
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="liveCheck" render={({ field }) => (
+            <Checkbox id="photo-livecheck" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-livecheck">Conferir por foto antes de liberar a doca</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Quando a câmera deixa de detectar o caminhão, o coletor tira fotos e, enquanto for o mesmo caminhão, mantém a doca ocupada e o tempo correndo.
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="aiCheck" render={({ field }) => (
+            <Checkbox id="photo-aicheck" checked={field.value} disabled={!overview.ai.hasKey} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-aicheck">Consultar o Claude quando a comparação ficar em dúvida</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Se a resposta for segura, também separa sozinho dois caminhões de cor parecida. Envia para a Anthropic, pela internet, só o recorte da vaga das duas fotos, que pode mostrar placas e pessoas. Cada consulta tem custo.
+          {!overview.ai.hasKey && " Cadastre antes a chave da API, no quadro Claude."}
+        </p>
+      </div>
+
+      <div className="space-y-2 rounded-md border p-3">
+        <div className="flex items-center gap-2">
+          <Controller control={form.control} name="cloudUpload" render={({ field }) => (
+            <Checkbox id="photo-cloud" checked={field.value} onCheckedChange={(v) => field.onChange(v === true)} />
+          )} />
+          <Label htmlFor="photo-cloud">Enviar as fotos de entrada e saída para o painel</Label>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Guarda no Supabase até 4 fotos por caminhão (entrada, parado, última na vaga e saindo), que podem mostrar placas e pessoas. No painel, só quem
+          entra com login e tem acesso ao site as vê. Ao ligar, as fotos já guardadas neste computador também são enviadas.
+        </p>
       </div>
 
       <div className="space-y-2 rounded-md border p-3">
@@ -182,6 +226,64 @@ const Thumb = ({ photoId, label, note, highlight, onOpen }: {
   </button>
 );
 
+const aiVerdicts: Record<PhotoAiVerdict, string> = {
+  SameTruck: "mesmo caminhão da permanência anterior",
+  DifferentTruck: "caminhão diferente do anterior",
+  EmptyBay: "vaga vazia na foto de entrada",
+  Uncertain: "não deu para saber",
+};
+
+/** Chave da API e situação da consulta ao Claude. A chave gravada nunca volta para a tela. */
+const AiCard = ({ ai }: { ai: PhotoAiView }) => {
+  const actions = usePhotoActions();
+  const [key, setKey] = useState("");
+  const [removing, setRemoving] = useState(false);
+  return (
+    <Card className="mb-6">
+      <CardHeader>
+        <CardTitle className="text-base">Claude</CardTitle>
+        <CardDescription>
+          Segunda opinião nas fotos em que a comparação do coletor fica em dúvida. Envia para a Anthropic só o recorte da vaga, e apenas das docas em que a
+          consulta estiver ligada. Sem internet ou sem resposta, vale a regra de sempre. Modelo: {ai.model}.
+        </CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-3">
+        <form className="flex flex-wrap items-end gap-3" onSubmit={(e) => { e.preventDefault(); actions.saveAiKey.mutate(key.trim(), { onSuccess: () => setKey("") }); }}>
+          <div className="space-y-1.5">
+            <Label htmlFor="ai-key">Chave da API</Label>
+            <Input id="ai-key" type="password" autoComplete="off" className="w-80" value={key} onChange={(e) => setKey(e.target.value)}
+              placeholder={ai.hasKey ? "•••••• gravada: preencha só para trocar" : "criada no Console da Anthropic"} />
+          </div>
+          <Button type="submit" disabled={!key.trim() || actions.saveAiKey.isPending}>
+            {actions.saveAiKey.isPending && <Loader2 className="mr-2 h-4 w-4 animate-spin" />} Conferir e gravar
+          </Button>
+          {ai.hasKey && <Button type="button" variant="ghost" className="text-destructive" onClick={() => setRemoving(true)}>Remover a chave</Button>}
+        </form>
+        {ai.hasKey && (
+          <p className="text-sm text-muted-foreground">
+            Consultas hoje: {formatNumber(ai.callsToday)} de {formatNumber(ai.maxCallsPerDay)}
+            {ai.lastAnswerUtc ? ` · última resposta às ${clock(ai.lastAnswerUtc)}` : ""}
+          </p>
+        )}
+        {ai.lastError && <p className="text-sm text-destructive">{ai.lastError}</p>}
+      </CardContent>
+      <Dialog open={removing} onOpenChange={setRemoving}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Remover a chave do Claude?</DialogTitle>
+            <DialogDescription>A consulta é desligada em todas as docas. Para ligar de novo, será preciso cadastrar a chave outra vez.</DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setRemoving(false)}>Cancelar</Button>
+            <Button variant="destructive" disabled={actions.removeAiKey.isPending}
+              onClick={() => actions.removeAiKey.mutate(undefined, { onSuccess: () => setRemoving(false) })}>Remover</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+    </Card>
+  );
+};
+
 const decisionText = (s: StayPhotoSetView): string | null => {
   switch (s.decision) {
     case "Joined": return s.decisionAutomatic ? "Tempos juntados automaticamente com a permanência anterior" : "Tempos juntados com a permanência anterior";
@@ -192,11 +294,64 @@ const decisionText = (s: StayPhotoSetView): string | null => {
   }
 };
 
-const StayCard = ({ stay, busy, onDecide, onOpen }: {
-  stay: StayPhotoSetView; busy: boolean; onDecide: (a: StayDecisionAction) => void; onOpen: (p: { id: number; label: string; note?: string | null }) => void;
+const swapAiVerdicts: Record<PhotoAiVerdict, string> = {
+  SameTruck: "mesmo caminhão",
+  DifferentTruck: "caminhões diferentes",
+  EmptyBay: "vaga vazia na segunda foto",
+  Uncertain: "não deu para saber",
+};
+
+const seconds = (from: string, to: string) => (new Date(to).getTime() - new Date(from).getTime()) / 1000;
+
+/** Vazio dentro da permanência: fotos de antes e depois, e a decisão de separar em dois caminhões. */
+const SwapBox = ({ swap, stay, busy, onDecide, onOpen }: {
+  swap: StaySwapView; stay: StayPhotoSetView; busy: boolean; onDecide: (a: StaySwapAction) => void;
+  onOpen: (p: { id: number; label: string; note?: string | null }) => void;
+}) => {
+  const others = stay.swaps.filter((s) => s.id !== swap.id && s.state === "Split");
+  const start = others.filter((s) => s.toUtc <= swap.fromUtc).map((s) => s.toUtc).sort().pop() ?? stay.stayStartUtc;
+  const end = others.filter((s) => s.fromUtc >= swap.toUtc).map((s) => s.fromUtc).sort()[0] ?? stay.stayEndUtc;
+  const taken = (id: number) => { const p = stay.photos.find((x) => x.id === id); return p ? ` · ${clock(p.capturedAtUtc)}` : ""; };
+  return (
+    <div data-testid={`swap-${swap.id}`} className="mb-3 rounded-md bg-amber-50 p-2 dark:bg-amber-950/30">
+      <p className="mb-2 text-xs font-medium">
+        Vaga vazia por {formatNumber(Math.round(swap.gapSeconds))} s, de {clock(swap.fromUtc)} a {clock(swap.toUtc)}
+        {swap.colorScore != null ? ` · semelhança de cor ${score(swap.colorScore)}` : ""}
+      </p>
+      <div className="flex gap-3 overflow-x-auto">
+        {swap.beforePhotoId != null && <Thumb photoId={swap.beforePhotoId} label={`Antes${taken(swap.beforePhotoId)}`} onOpen={onOpen} />}
+        {swap.afterPhotoId != null && <Thumb photoId={swap.afterPhotoId} label={`Depois${taken(swap.afterPhotoId)}`} onOpen={onOpen} />}
+      </div>
+      {swap.aiVerdict && <p className="mt-2 text-xs text-muted-foreground">Claude: {swapAiVerdicts[swap.aiVerdict]}.{swap.aiReason ? ` ${swap.aiReason}` : ""}</p>}
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        {swap.state === "Open" ? (
+          <>
+            <Button size="sm" disabled={busy} onClick={() => onDecide("Split")}><Scissors className="mr-1 h-4 w-4" /> Separar</Button>
+            <Button size="sm" variant="outline" disabled={busy} onClick={() => onDecide("Keep")}>É o mesmo caminhão</Button>
+          </>
+        ) : (
+          <>
+            <span className="text-sm">
+              {swap.state === "Kept" ? "Mesmo caminhão: permanência mantida inteira"
+                : `${swap.automatic ? "Separados automaticamente" : "Separados"}: ${clock(start)} a ${clock(swap.fromUtc)} (${formatDuration(seconds(start, swap.fromUtc))})${end ? ` e ${clock(swap.toUtc)} a ${clock(end)} (${formatDuration(seconds(swap.toUtc, end))})` : ""}`}
+            </span>
+            <Button variant="ghost" size="sm" disabled={busy} onClick={() => onDecide("Undo")} aria-label="Desfazer a decisão da troca"><Undo2 className="mr-1 h-4 w-4" /> Desfazer</Button>
+          </>
+        )}
+        {swap.pending && <Badge variant="secondary">aguardando envio ao Supabase</Badge>}
+      </div>
+      {swap.pending && swap.error && <p className="mt-1 text-xs text-destructive">{swap.error}</p>}
+    </div>
+  );
+};
+
+const StayCard = ({ stay, busy, onDecide, onSwap, onOpen }: {
+  stay: StayPhotoSetView; busy: boolean; onDecide: (a: StayDecisionAction) => void; onSwap: (swapId: number, a: StaySwapAction) => void; onOpen: (p: { id: number; label: string; note?: string | null }) => void;
 }) => {
   const entry = stay.photos.find((p) => p.kind === "Entry") ?? stay.photos[0];
   const decided = decisionText(stay);
+  const split = stay.swaps.some((s) => s.state === "Split");
+  const open = stay.suspect && (stay.swaps.length === 0 || stay.swaps.some((s) => s.state === "Open"));
   return (
     <div className="rounded-lg border p-3">
       <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
@@ -208,9 +363,12 @@ const StayCard = ({ stay, busy, onDecide, onOpen }: {
         {stay.finalized && !stay.level && <Badge variant="outline">presença curta</Badge>}
         {stay.sameTruckScore != null && <Badge className="bg-sky-600 text-white hover:bg-sky-600"><Link2 className="mr-1 h-3 w-3" /> Provável mesmo caminhão · {score(stay.sameTruckScore)}</Badge>}
         {stay.alreadySinceUtc && <Badge className="bg-violet-600 text-white hover:bg-violet-600"><Clock className="mr-1 h-3 w-3" /> Já estava na doca às {clock(stay.alreadySinceUtc)}</Badge>}
-        {stay.suspect && <Badge className="bg-amber-500 text-white hover:bg-amber-500"><AlertTriangle className="mr-1 h-3 w-3" /> Possível troca</Badge>}
+        {split && <Badge className="bg-emerald-600 text-white hover:bg-emerald-600"><Scissors className="mr-1 h-3 w-3" /> {stay.swaps.filter((s) => s.state === "Split").length + 1} caminhões</Badge>}
+        {open && <Badge className="bg-amber-500 text-white hover:bg-amber-500"><AlertTriangle className="mr-1 h-3 w-3" /> Possível troca</Badge>}
       </div>
       {stay.reasons.length > 0 && <ul className="mb-2 list-disc pl-5 text-xs text-muted-foreground">{stay.reasons.map((r) => <li key={r}>{r}</li>)}</ul>}
+
+      {stay.aiVerdict && <p className="mb-2 text-xs text-muted-foreground">Claude: {aiVerdicts[stay.aiVerdict]}.{stay.aiReason ? ` ${stay.aiReason}` : ""}</p>}
 
       {stay.sameTruckPhotoId != null && entry && (
         <div className="mb-3 rounded-md bg-sky-50 p-2 dark:bg-sky-950/30">
@@ -230,6 +388,8 @@ const StayCard = ({ stay, busy, onDecide, onOpen }: {
           </div>
         </div>
       )}
+
+      {stay.swaps.map((s) => <SwapBox key={s.id} swap={s} stay={stay} busy={busy} onDecide={(a) => onSwap(s.id, a)} onOpen={onOpen} />)}
 
       <div className="flex gap-3 overflow-x-auto pb-1">
         {stay.photos.map((p) => <Thumb key={p.id} photoId={p.id} label={`${kinds[p.kind]} · ${clock(p.capturedAtUtc)}`}
@@ -293,7 +453,7 @@ const Photos = () => {
   return (
     <>
       <PageHeader title="Fotos"
-        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. Fotos só neste computador." />
+        description="Fotos da câmera durante cada permanência. A comparação das fotos marca quando duas permanências parecem ser o mesmo caminhão ou quando o caminhão já estava na doca antes; você decide se os tempos devem ser juntados. As fotos ficam neste computador; só saem dele com a consulta ao Claude ou o envio ao painel ligados." />
 
       {photos.isLoading && <Loading />}
       {photos.error && <ErrorAlert error={photos.error} />}
@@ -323,7 +483,7 @@ const Photos = () => {
                       <TableCell>
                         {d.options ? d.cameraName ?? `Câmera ${d.options.cameraId}` : <span className="text-muted-foreground">não configurado</span>}
                         {d.options && <p className="text-xs text-muted-foreground">
-                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"}
+                          {d.options.region ? "região desenhada" : "região padrão"} · {d.options.autoJoin ? `junção automática a partir de ${score(d.options.autoJoinThreshold)}` : "junção manual"} · {d.options.liveCheck ? "conferência ao vivo" : "sem conferência ao vivo"}{d.options.aiCheck ? " · Claude nas dúvidas" : ""}{d.options.cloudUpload ? " · fotos no painel" : ""}
                         </p>}
                       </TableCell>
                       <TableCell>
@@ -352,16 +512,24 @@ const Photos = () => {
                 </TableBody>
               </Table>
             )}
+            {(data.upload.pending > 0 || data.upload.lastError) && (
+              <p className={`pt-3 text-sm ${data.upload.lastError ? "text-destructive" : "text-muted-foreground"}`}>
+                Fotos para o painel: {formatNumber(data.upload.pending)} permanência(s) aguardando envio.{data.upload.lastError ? ` ${data.upload.lastError}` : ""}
+              </p>
+            )}
             {data.cameras.length === 0 && <p className="pt-3 text-sm text-muted-foreground">Cadastre a câmera da doca em Câmeras antes de configurar.</p>}
           </CardContent>
         </Card>
       )}
 
+      {data && <AiCard ai={data.ai} />}
+
       <Card>
         <CardHeader>
           <CardTitle className="text-base">Permanências para conferir</CardTitle>
           <CardDescription>
-            Compare as fotos lado a lado e decida. "Juntar os tempos" e "Ajustar a entrada" mudam o painel, os relatórios e os indicadores;
+            Compare as fotos lado a lado e decida. Quando a vaga fica vazia por alguns segundos e a cor do caminhão muda, os tempos são separados
+            sozinhos; na dúvida, use "Separar". "Separar", "Juntar os tempos" e "Ajustar a entrada" mudam o painel, os relatórios e os indicadores;
             os dados do coletor e o tempo real (sinalizador e overlay) não mudam. Toda decisão pode ser desfeita.
           </CardDescription>
         </CardHeader>
@@ -392,7 +560,8 @@ const Photos = () => {
           ) : (
             <>
               {stays.data.items.map((s) => (
-                <StayCard key={s.id} stay={s} busy={actions.decide.isPending} onDecide={(a) => decide(s, a)} onOpen={setOpen} />
+                <StayCard key={s.id} stay={s} busy={actions.decide.isPending || actions.decideSwap.isPending} onDecide={(a) => decide(s, a)}
+                  onSwap={(swapId, action) => actions.decideSwap.mutate({ setId: s.id, swapId, action })} onOpen={setOpen} />
               ))}
               <div className="flex items-center justify-between text-sm">
                 <span className="text-muted-foreground">{formatNumber(stays.data.total)} permanência(s) · página {page} de {pages}</span>
