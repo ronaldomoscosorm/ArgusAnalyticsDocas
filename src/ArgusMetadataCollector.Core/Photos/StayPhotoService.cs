@@ -607,8 +607,7 @@ public class StayPhotoService : IStayPhotoService
 
     /// <summary>
     /// A câmera acabou de deixar de detectar o caminhão: guarda a última foto de antes e a primeira de depois. A situação da doca chega até 15 s
-    /// atrasada, e por isso as duas costumam já estar na memória. Vale a última queda; se a detecção voltar, a próxima queda as substitui, e a
-    /// finalização descarta as que não forem da saída.
+    /// atrasada, e por isso as duas costumam já estar na memória. Cada queda guarda as suas, e a finalização descarta as que não forem da saída.
     /// </summary>
     private async Task CaptureDepartureAsync(DockPhotoSetting setting, StayPhotoSet open, StayPhotoRuntime.Tracking tracking, DateTime leftAt, DateTime now,
         CancellationToken cancellationToken)
@@ -648,7 +647,10 @@ public class StayPhotoService : IStayPhotoService
         }
     }
 
-    /// <summary>Grava uma foto de <see cref="Moments"/>, no lugar da anterior do mesmo tipo.</summary>
+    /// <summary>
+    /// Grava uma foto de <see cref="Moments"/>. As das quedas dos últimos minutos ficam todas, e a finalização escolhe pela saída registrada: na D05,
+    /// em 24/12/2026, um relance de 1 s às 05:47:08 trocou a foto do caminhão, que saiu às 05:46:19, por uma da vaga vazia.
+    /// </summary>
     private async Task SaveMomentAsync(DockPhotoSetting setting, StayPhotoSet open, StayPhotoRuntime.Tracking tracking, StayPhotoKind kind,
         StayPhotoRuntime.Moment moment, CancellationToken cancellationToken)
     {
@@ -664,7 +666,9 @@ public class StayPhotoService : IStayPhotoService
             Fail(setting.DockCode, tracking, new StayPhotoException($"Não foi possível gravar a foto em {_store.Root}: {ex.Message}", ex));
             return;
         }
-        foreach (var older in await _db.StayPhotos.Where(p => p.StayPhotoSetId == open.Id && p.Kind == kind).ToListAsync(cancellationToken))
+        var keepFrom = at - MomentHistory;
+        foreach (var older in await _db.StayPhotos.Where(p => p.StayPhotoSetId == open.Id && p.Kind == kind
+                     && (p.CapturedAtUtc < keepFrom || p.FileName == name)).ToListAsync(cancellationToken))
         {
             if (older.FileName != name)
                 _store.Delete(older.FileName);
@@ -679,6 +683,9 @@ public class StayPhotoService : IStayPhotoService
 
     /// <summary>Até quanto depois da detecção, ou do fim dela, a foto ainda pode mostrar o caminhão entrando ou saindo.</summary>
     private static readonly TimeSpan MomentReach = TimeSpan.FromSeconds(30);
+
+    /// <summary>Por quanto tempo ficam as fotos de cada queda, até se saber qual delas foi a saída.</summary>
+    private static readonly TimeSpan MomentHistory = TimeSpan.FromMinutes(10);
 
     /// <summary>Uma foto na memória a cada ciclo (5 s).</summary>
     private static readonly TimeSpan MomentInterval = TimeSpan.FromSeconds(4);
@@ -990,8 +997,10 @@ public class StayPhotoService : IStayPhotoService
         IReadOnlyList<(StaySwap Swap, Task<PhotoAiAnswer> Answer)> questions = Array.Empty<(StaySwap, Task<PhotoAiAnswer>)>();
         if (analyze)
         {
-            var report = await _stays.ComputeAsync(new DockStayQuery(null, set.DockCode, set.StayStartUtc.AddMinutes(-15),
-                (set.ClosedAtUtc ?? now).AddSeconds(30)), cancellationToken);
+            // Com o instante atual: sem ele, um relance depois da saída ainda não conta como isolado e empurra o fim da permanência.
+            var until = (set.ClosedAtUtc ?? now).AddSeconds(30);
+            var report = await _stays.ComputeAsync(new DockStayQuery(null, set.DockCode, set.StayStartUtc.AddMinutes(-15), until,
+                AsOfUtc: now < until ? now : until), cancellationToken);
             // Presença com menos de 1 min não é permanência: sem esta checagem, as fotos dela iam para a permanência seguinte
             // (D05 em 23/12/2026, 03:12 e 04:32). Uma permanência que começa depois da última foto não é a das fotos.
             var lastPhoto = set.Photos.Max(p => p.CapturedAtUtc);
@@ -1037,14 +1046,14 @@ public class StayPhotoService : IStayPhotoService
         }
 
         var lastKept = set.Photos.Max(p => p.CapturedAtUtc);
+        var reach = MomentReach.Add(TimeSpan.FromSeconds(1));
+        // Uma de cada: a última antes da saída e a primeira depois dela; sem foto depois, a mais perto.
+        var lastSeen = moments.LastOrDefault(p => p.Kind == StayPhotoKind.LastSeen && p.CapturedAtUtc > lastKept && p.CapturedAtUtc <= end.AddMilliseconds(1));
+        var leaving = moments.Where(p => p.Kind == StayPhotoKind.Leaving && (p.CapturedAtUtc - end).Duration() <= reach).ToList();
+        var left = leaving.FirstOrDefault(p => p.CapturedAtUtc >= end) ?? leaving.LastOrDefault();
         foreach (var photo in moments)
         {
-            var valid = photo.Kind switch
-            {
-                StayPhotoKind.Arriving => (photo.CapturedAtUtc - start).Duration() <= MomentReach.Add(TimeSpan.FromSeconds(1)),
-                StayPhotoKind.LastSeen => photo.CapturedAtUtc > lastKept && photo.CapturedAtUtc <= end.AddMilliseconds(1),
-                _ => (photo.CapturedAtUtc - end).Duration() <= MomentReach.Add(TimeSpan.FromSeconds(1)),
-            };
+            var valid = photo.Kind == StayPhotoKind.Arriving ? (photo.CapturedAtUtc - start).Duration() <= reach : photo == lastSeen || photo == left;
             if (!valid)
             {
                 Discard(photo);

@@ -23,6 +23,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
+- **Versão em preparo: 1.0.35** (24/12/2026, ramo `claude/foto-saida-1035`, que parte da 1.0.34): foto de saída pelo horário registrado. Ainda não instalada.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -42,6 +43,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.32: ligar esse envio manda também as fotos já guardadas no computador.
     1.0.33: foto de chegada sem esperar os 30 s da faixa Amarelo e foto de até uns 15 s antes da saída.
     1.0.34: separação de dois caminhões numa mesma permanência, pela cor, pelo Claude ou pelo botão **Separar**.
+    1.0.35: um relance depois da saída não troca mais a foto do caminhão saindo.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -162,7 +164,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Primeira separação automática em caso real: D05 em 24/12/2026, vazio de 29 s (00:25:39 a 00:26:08). O usuário confirmou que eram dois caminhões.
 - Empilhadeira contada como caminhão na entrada (a câmera a classifica como `truck`): D05 em 24/12/2026, detecções de 1 a 5 s desde 02:47:17, vaga vazia
   por 36 s e o caminhão real às 02:48:30. Corrigir com **Separar** no vazio: o trecho da empilhadeira vira "Não é caminhão" pelo tempo mínimo.
-- **Proposta da 1.0.35, adiada pelo usuário em 24/12/2026 (não implementar sem pedido):** corrigir sozinho essa entrada, decidindo pela foto do início;
+- **Proposta adiada pelo usuário em 24/12/2026, ainda sem versão (não implementar sem pedido):** corrigir sozinho essa entrada, decidindo pela foto do início;
   na dúvida, Claude ou o administrador. Não usar só o tempo: em 23/12/2026, 15:34:57, a detecção curta era o caminhão entrando. Desde 19/12, cerca de
   22 de 140 permanências da D05 começam com esse padrão. Testar antes com as fotos guardadas.
 
@@ -175,6 +177,9 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   `LastSeen` (segundos antes de a detecção cair) e `Leaving` (saindo: logo que a câmera deixa de detectar ou, se a foto confirmou o caminhão, a primeira que não o mostra mais). `Suspect` fica só no coletor.
 - `Arriving`, `LastSeen` e `Leaving` não entram em nenhuma comparação (referência, mesmo caminhão, já estava, junção). Why: a vaga pode estar vazia ou o
   caminhão em movimento. `Parked` só existe sem a de chegada. `StayPhotoUploader.ForPanel` escolhe as quatro que vão ao painel.
+- As fotos `LastSeen` e `Leaving` de cada queda dos últimos 10 min ficam guardadas, e a finalização escolhe pela saída registrada (1.0.35). Why: em
+  24/12/2026 o caminhão saiu da D05 às 05:46:19, e um relance de 1 s às 05:47:08 trocou a foto dele por uma da vaga vazia. A finalização passa
+  `AsOfUtc` ao cálculo: sem isso, o relance ainda não contava como isolado e empurrava o fim gravado nas fotos.
 - Durante a permanência há uma foto a cada 5 s só na memória (as 5 últimas); vão para o disco apenas a de antes e a de depois da queda. Why: a periódica é
   de 60 em 60 s, e em 23/12 a última ficou 54 s antes da saída. A doca só aparece ocupada 30 s depois da detecção: para a chegada, usar `DockNow.OpenSinceUtc`.
 - `StayPhotoUploadWorker` envia a cada 30 s, fora do ciclo das capturas. Why: internet lenta não pode atrasar a conferência ao vivo. Falha mantém a fila

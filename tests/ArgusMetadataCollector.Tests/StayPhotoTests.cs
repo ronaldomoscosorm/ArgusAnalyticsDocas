@@ -877,6 +877,41 @@ public class StayPhotoTests
         Assert.True(set.Photos.Single(p => p.Kind == StayPhotoKind.Exit).CapturedAtUtc < photo.CapturedAtUtc);
     }
 
+    /// <summary>D05, 24/12/2026: o caminhão saiu às 05:46:19 e, 49 s depois, um relance de 1 s trocou a foto da saída por uma da vaga vazia.</summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task A_glimpse_after_the_departure_does_not_replace_the_leaving_photo(bool liveCheck)
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: liveCheck);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(4), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromSeconds(50), total: 0);
+        await site.DockAsync(TimeSpan.FromSeconds(1), 1);
+        await site.DockAsync(TimeSpan.FromSeconds(9), 0);
+        await site.RunAsync();
+        // Sem outro evento até a escolha das fotos: o relance só é isolado se o cálculo souber que horas são.
+        for (var i = 0; i < 12; i++)
+        {
+            site.Time.Now += TimeSpan.FromSeconds(10);
+            site.Connect();
+            await site.RunAsync();
+        }
+
+        var set = Assert.Single(await site.SetsAsync());
+        Assert.NotNull(set.FinalizedAtUtc);
+        Assert.Equal(left, set.StayEndUtc);
+        var shown = StayPhotoUploader.ForPanel(set.Photos.ToList()).ToDictionary(p => p.Name, p => p.Photo.CapturedAtUtc);
+        Assert.InRange(shown["leaving"], left, left.AddSeconds(15));
+        Assert.InRange(shown["exit"], left.AddSeconds(-15), left.AddMilliseconds(1));
+        await using var scope = site.Db.Scope();
+        var root = scope.ServiceProvider.GetRequiredService<StayPhotoStore>().Root;
+        Assert.Equal(set.Photos.Count, Directory.GetFiles(root, "*.jpg", SearchOption.AllDirectories).Length);
+    }
+
     [Fact]
     public async Task Photos_wait_for_the_supabase_and_leave_the_queue_when_the_option_is_off()
     {
