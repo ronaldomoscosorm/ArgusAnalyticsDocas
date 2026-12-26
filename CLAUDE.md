@@ -23,7 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.35** (24/12/2026, ramo `claude/foto-saida-1035`, que parte da 1.0.34): foto de saída pelo horário registrado. Ainda não instalada.
+- **Versão em preparo: 1.0.36** (26/12/2026, ramo `claude/conferencia-foto-1036`, que parte da `main` com a 1.0.35): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
+- A `main` tem até a 1.0.35 (PR 18, 24/12/2026; tag `v1.0.34`).
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -44,6 +45,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.33: foto de chegada sem esperar os 30 s da faixa Amarelo e foto de até uns 15 s antes da saída.
     1.0.34: separação de dois caminhões numa mesma permanência, pela cor, pelo Claude ou pelo botão **Separar**.
     1.0.35: um relance depois da saída não troca mais a foto do caminhão saindo.
+    1.0.36: conferência por foto compara só com o caminhão parado; "vaga livre" do Claude encerra a queda e apaga as confirmações seguintes.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -209,6 +211,14 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Fotos de presença com menos de 60 s não vão mais para a permanência seguinte (uma permanência que começa depois da última foto não é a delas).
 - Relances seguidos (até 15 s no conjunto, `DockStays:IsolatedClusterSeconds`) só são ignorados com a vaga vazia há mais que a tolerância: logo depois
   de um caminhão, podem ser ele saindo.
+- **Erro corrigido na 1.0.36** (D05 em 26/12/2026): o caminhão saiu às 07:09:57 e a doca ficou ocupada até 07:24:31 (sinalizador, overlay e painel).
+  No log: às 07:10:31 o Claude respondeu "EmptyBay" (nota 0,56), e às 07:10:47 uma foto foi aceita com nota 0,92; às 07:24:47, de novo "EmptyBay".
+  Três causas: (1) cada foto se comparava também com a **última confirmada**, e o caminhão saindo aos poucos levava a vaga vazia a se confirmar sozinha;
+  (2) o "vaga livre" do Claude só parava as perguntas, não as confirmações; (3) uma confirmação pela nota podia virar a foto de referência da queda seguinte
+  (depois de um relance). Agora: a comparação com a última confirmada só vale depois de um "mesmo caminhão" do Claude; "vaga vazia" ou "outro caminhão"
+  encerra a queda (`LiveGap.Released`) e apaga as confirmações desde a foto analisada; a referência só aceita confirmações do Claude (`ByAi`).
+  Testes `A_truck_leaving_slowly_does_not_confirm_itself` e `Claude_saying_the_bay_is_empty_ends_the_photo_check_of_the_gap` (falham na 1.0.35);
+  a câmera simulada ganhou `SnapshotTruckShift` (caminhão saindo). O registro de 26/12 no painel continua 05:21:32-07:24:31 até ser corrigido.
 
 ## Claude nas fotos em dúvida (coletor 1.0.30)
 

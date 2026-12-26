@@ -712,7 +712,8 @@ public class StayPhotoService : IStayPhotoService
         if (tracking.Gap is not { } gap || gap.EmptySinceUtc != emptySince)
             tracking.Gap = gap = new StayPhotoRuntime.LiveGap(emptySince, await ParkedReferenceAsync(open, emptySince, region, cancellationToken));
         await ReadAnswerAsync(setting, open, gap, cancellationToken);
-        if (gap.Reference is null || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
+        if (gap.Released || gap.Reference is null
+            || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
             return;
         gap.LastCheckUtc = now;
         try
@@ -722,9 +723,11 @@ public class StayPhotoService : IStayPhotoService
             tracking.LastError = null;
             tracking.NextAttemptUtc = null;
             var reference = StayPhotoSimilarity.Score(gap.Reference, bytes, region) ?? 0;
-            var score = gap.LastConfirmed is { } previous ? Math.Max(reference, StayPhotoSimilarity.Score(previous, bytes, region) ?? 0) : reference;
-            // Depois de uma resposta do Claude, as fotos seguintes se comparam com a que ele confirmou. Se ele tiver errado, a vaga vazia se
-            // confirmaria sozinha: por isso a pergunta é refeita a cada 2 min, sempre com a foto de antes da queda.
+            // Só depois de um "mesmo caminhão" do Claude as fotos se comparam também com a que ele confirmou (refeita a cada 2 min, com a foto de antes
+            // da queda). Sem isso, cada foto se compara só com o caminhão parado: comparada com a última confirmada, a vaga se esvaziava aos poucos e se
+            // confirmava sozinha (D05 em 26/12/2026: caminhão saiu às 07:09:57 e a doca ficou ocupada até 07:24:31, com o Claude dizendo "vaga livre").
+            var score = gap.AiConfirmedUtc is not null && gap.LastConfirmed is { } previous
+                ? Math.Max(reference, StayPhotoSimilarity.Score(previous, bytes, region) ?? 0) : reference;
             var byAi = gap.AiConfirmedUtc is not null && reference < LiveThreshold;
             if (setting.AiCheck && !gap.AiClosed && gap.Question is null && now - emptySince >= TimeSpan.FromSeconds(15)
                 && (score < LiveThreshold || (byAi && now - gap.AiConfirmedUtc >= TimeSpan.FromMinutes(2)))
@@ -800,10 +803,20 @@ public class StayPhotoService : IStayPhotoService
                 gap.AiClosed = ++gap.AiUnanswered >= 3;
                 break;
             default:
+                // Vaga vazia ou outro caminhão: a foto analisada já não mostrava o caminhão. Encerra a conferência desta queda e apaga as confirmações
+                // gravadas desde ela; a doca libera na tolerância de sempre.
                 gap.AiClosed = true;
-                if (gap.AiConfirmedUtc is not null)
-                    gap.LastConfirmed = null;
+                gap.Released = true;
+                gap.LastConfirmed = null;
                 gap.AiConfirmedUtc = null;
+                var wrong = await _db.DockPresenceProofs.Where(p => p.DockCode == setting.DockCode && p.AtUtc >= question.AtUtc && p.AtUtc >= gap.EmptySinceUtc)
+                    .ToListAsync(cancellationToken);
+                if (wrong.Count > 0)
+                {
+                    _db.DockPresenceProofs.RemoveRange(wrong);
+                    await _db.SaveChangesAsync(cancellationToken);
+                    _logger.LogInformation("Fotos da doca {Dock}: {Count} confirmação(ões) desde {At:o} apagada(s) pela resposta do Claude", setting.DockCode, wrong.Count, question.AtUtc);
+                }
                 break;
         }
     }
@@ -920,7 +933,7 @@ public class StayPhotoService : IStayPhotoService
     private double LiveThreshold => Math.Clamp(_settings.LiveCheckThreshold, 0.75, 0.99);
 
     /// <summary>
-    /// Foto do caminhão parado, para comparar durante a queda: a mais recente tirada com o caminhão detectado (ou já confirmada) que seja
+    /// Foto do caminhão parado, para comparar durante a queda: a mais recente tirada com o caminhão detectado (ou confirmada pelo Claude) que seja
     /// parecida com outra tirada pelo menos 15 s antes dela. Uma foto do caminhão saindo, com a vaga quase vazia, não tem par e não serve:
     /// se servisse, a vaga vazia seria confundida com o caminhão.
     /// </summary>
@@ -931,7 +944,8 @@ public class StayPhotoService : IStayPhotoService
         if (photos.Count < 2)
             return null;
         var oldest = photos[^1].CapturedAtUtc;
-        var proofs = (await _db.DockPresenceProofs.AsNoTracking().Where(p => p.DockCode == open.DockCode && p.AtUtc >= oldest)
+        // Só as confirmações do Claude servem: uma confirmação pela nota pode ser da vaga vazia, e duas fotos da vaga vazia são parecidas entre si.
+        var proofs = (await _db.DockPresenceProofs.AsNoTracking().Where(p => p.DockCode == open.DockCode && p.AtUtc >= oldest && p.ByAi)
             .Select(p => p.AtUtc).ToListAsync(cancellationToken)).ToHashSet();
         var counts = (await _stays.LoadSamplesAsync(new DockStayQuery(null, open.DockCode, open.StayStartUtc.AddMinutes(-1), emptySince.AddMinutes(1)),
                 cancellationToken: cancellationToken))
