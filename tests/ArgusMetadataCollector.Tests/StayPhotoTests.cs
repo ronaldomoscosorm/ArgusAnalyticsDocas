@@ -564,6 +564,31 @@ public class StayPhotoTests
         Assert.False((await site.D01Async()).Occupied);
     }
 
+    /// <summary>
+    /// Caminhão saindo devagar: cada foto parece com a anterior, mas não com o caminhão parado. A doca libera no prazo de sempre. Até a 1.0.35, cada
+    /// foto se comparava também com a última confirmada, e a vaga vazia se confirmava sozinha (D05 em 26/12/2026, 07:09:57 a 07:24:31).
+    /// </summary>
+    [Fact]
+    public async Task A_truck_leaving_slowly_does_not_confirm_itself()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var leaving = site.Time.Now;
+        for (var i = 1; i <= 8; i++)                                             // notas com a foto anterior de 0,85 a 0,90; com o parado, de 0,90 a 0,21
+        {
+            site.Camera.SnapshotTruckShift = i / 10f;
+            await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        }
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 0);
+        Assert.False((await site.D01Async()).Occupied);
+        Assert.All(await ProofsAsync(site), p => Assert.True(p.AtUtc <= leaving.AddSeconds(15)));  // só a primeira foto, quase igual ao parado
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        Assert.True(Assert.Single(await site.SetsAsync()).StayEndUtc <= leaving.AddSeconds(45));
+    }
+
     // ---------- Claude nas dúvidas (1.0.30) ----------
 
     private static async Task<Site> StartWithAiAsync(PhotoAiVerdict verdict, bool autoJoin = false, bool liveCheck = false)
@@ -633,6 +658,30 @@ public class StayPhotoTests
         Assert.False((await site.D01Async()).Occupied);
         Assert.InRange(site.Ai.Calls, 1, maxCalls);
         Assert.Empty(await ProofsAsync(site));
+    }
+
+    /// <summary>
+    /// "Vaga vazia" do Claude encerra a conferência da queda: mesmo que uma foto volte a parecer com o caminhão, ela não confirma mais nada, e as
+    /// confirmações de depois da foto analisada são apagadas. Até a 1.0.35, a resposta só parava as perguntas (D05 em 26/12/2026, 07:10:31).
+    /// </summary>
+    [Fact]
+    public async Task Claude_saying_the_bay_is_empty_ends_the_photo_check_of_the_gap()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var dropped = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(20), total: 0);              // fotos iguais ao parado: confirmam
+        site.Camera.SnapshotTruckColor = Pink;                                   // em dúvida: pergunta ao Claude, que diz "vaga vazia"
+        var asked = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(20), total: 0);
+        site.Camera.SnapshotTruckColor = White;                                  // a foto volta a parecer com o caminhão
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 0);
+        Assert.False((await site.D01Async()).Occupied);
+        Assert.True(site.Ai.Calls >= 1);
+        var proofs = await ProofsAsync(site);
+        Assert.NotEmpty(proofs);
+        Assert.All(proofs, p => Assert.True(p.AtUtc >= dropped && p.AtUtc <= asked));   // nenhuma depois da foto em dúvida
     }
 
     [Theory]

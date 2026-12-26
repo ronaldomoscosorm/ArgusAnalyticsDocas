@@ -138,6 +138,9 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     /// <summary>Cor do "caminhão" desenhado na vaga da foto (região padrão da D05); muda para simular outro caminhão.</summary>
     public SkiaSharp.SKColor SnapshotTruckColor { get; set; } = new(240, 240, 240);
 
+    /// <summary>Quanto do caminhão já saiu da vaga, de 0 (parado) a 1 (vaga vazia): a parte de trás some primeiro.</summary>
+    public float SnapshotTruckShift { get; set; }
+
     /// <summary>Texto devolvido com HTTP 200 no lugar da imagem (como a Axis faz com resolução inválida).</summary>
     public string? SnapshotTextError { get; set; }
 
@@ -309,7 +312,7 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
             if (self.SnapshotTextError is { } text)
                 return Results.Text(text, "text/plain");
             self.SnapshotCalls.Add(context.Request.QueryString.Value ?? string.Empty);
-            return Results.Bytes(Snapshot(self.SnapshotTruckColor), "image/jpeg");
+            return Results.Bytes(Snapshot(self.SnapshotTruckColor, self.SnapshotTruckShift), "image/jpeg");
         });
 
         bool Authorized(HttpContext context)
@@ -340,16 +343,19 @@ internal sealed class FakeAxisHttpsCamera : IAsyncDisposable
     }
 
     /// <summary>Foto 320x180: piso cinza e um retângulo da cor do caminhão dentro da região padrão da vaga.</summary>
-    public static byte[] Snapshot(SkiaSharp.SKColor truck)
+    public static byte[] Snapshot(SkiaSharp.SKColor truck, float shift = 0)
     {
+        var top = 180 * (0.22f + 0.66f * Math.Clamp(shift, 0f, 1f));
         using var bitmap = new SkiaSharp.SKBitmap(320, 180);
         using (var canvas = new SkiaSharp.SKCanvas(bitmap))
         {
             canvas.Clear(new SkiaSharp.SKColor(120, 120, 125));
             using var paint = new SkiaSharp.SKPaint { Color = truck };
-            canvas.DrawRect(new SkiaSharp.SKRect(320 * 0.50f, 180 * 0.22f, 320 * 0.73f, 180 * 0.88f), paint);
+            if (shift < 1)
+                canvas.DrawRect(new SkiaSharp.SKRect(320 * 0.50f, top, 320 * 0.73f, 180 * 0.88f), paint);
             using var stripe = new SkiaSharp.SKPaint { Color = new SkiaSharp.SKColor(30, 60, 160) };
-            canvas.DrawRect(new SkiaSharp.SKRect(320 * 0.50f, 180 * 0.70f, 320 * 0.73f, 180 * 0.76f), stripe);
+            if (top < 180 * 0.70f)
+                canvas.DrawRect(new SkiaSharp.SKRect(320 * 0.50f, 180 * 0.70f, 320 * 0.73f, 180 * 0.76f), stripe);
         }
         using var image = SkiaSharp.SKImage.FromBitmap(bitmap);
         using var data = image.Encode(SkiaSharp.SKEncodedImageFormat.Jpeg, 85);

@@ -134,8 +134,11 @@ public sealed class StayPhotoRuntime : IDisposable
 
         public DateTime? LastCheckUtc { get; set; }
 
-        /// <summary>Última foto que confirmou o caminhão nesta queda.</summary>
+        /// <summary>Última foto que o Claude confirmou nesta queda: só ela, além da referência, serve de comparação.</summary>
         public byte[]? LastConfirmed { get; set; }
+
+        /// <summary>O Claude disse que a vaga está vazia ou que é outro caminhão: nesta queda, nenhuma foto confirma mais nada.</summary>
+        public bool Released { get; set; }
 
         /// <summary>Pergunta ao Claude em andamento e a foto a que ela se refere.</summary>
         public (Task<PhotoAiAnswer> Answer, byte[] Photo, DateTime AtUtc, double Score)? Question { get; set; }
