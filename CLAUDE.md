@@ -90,6 +90,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Aplicado** em 23/12/2026 |
 | `separar-caminhoes.sql` | Aceita `kind = 'split'` em `argus.stay_decisions` e corta a permanência em `org.v_stays_merged` (Collector 1.0.34) | Aplicado em 23/12/2026 |
 | `indicadores-diarios.sql` | `indicadores_diarios` e `indicadores_diarios_site`: permanências, média e ocupação por dia, para os gráficos históricos de Indicadores. Só funções novas de leitura | **Aplicado** (conferido em 26/12/2026) |
+| `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` continua na função, para o painel antigo | **Aplicado** em 26/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -372,13 +373,14 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   - `v_stay_facts`: view com `security_invoker`.
   - `dock_shift()`, `stays_no_periodo()`, `dock_hourly()`.
   - **RPCs:**
-    - `kpi_docas(p_de, p_ate)`: mediana, P90, ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
+    - `kpi_docas(p_de, p_ate)`: mediana, P80 (desde 26/12/2026; antes P90, que continua na função), ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
     - `heatmap_docas(p_de, p_ate, p_doca)`: dia da semana × hora.
     - `pareto_excessos(p_de, p_ate, p_dimensao)`: horas acima de 2460 s, classes A, B e C.
   - `weekly_reports` + `gerar_relatorio_semanal(p_data)`: SECURITY DEFINER, sem execução para anon.
 - **Convenções:**
   - As datas são do calendário de Brasília e `p_ate` é inclusivo. O período máximo é de 93 dias.
-  - Mediana e P90 contam só as permanências Closed. As Interrupted ficam fora dos excessos.
+  - Mediana e P80 contam só as permanências Closed. As Interrupted ficam fora dos excessos.
+  - Os relatórios semanais gerados antes de 26/12/2026 têm só `p90_min`: no painel, o P80 deles aparece vazio.
   - O intervalo entre caminhões só conta dentro do mesmo turno.
 - **Limitação:** hora com o coletor desligado conta como doca livre.
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
