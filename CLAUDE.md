@@ -23,8 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.36** (26/12/2026, ramo `claude/conferencia-foto-1036`, que parte da `main` com a 1.0.35): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
-- A `main` tem até a 1.0.35 (PR 18, 24/12/2026; tag `v1.0.34`).
+- **Versão em preparo: 1.0.36** (26/12/2026, na `main` pelo PR 19): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
+- A `main` tem até a 1.0.36 (PR 19, 26/12/2026). Tags: `v1.0.34`; a `v1.0.36` ainda não foi criada.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -89,6 +89,8 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `fotos-permanencias.sql` | `argus.stay_photos` e `fotos_permanencia`: fotos do Collector 1.0.31 para o painel, só com login e acesso ao site, por 90 dias | **Aplicado** em 23/12/2026 |
 | `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Aplicado** em 23/12/2026 |
 | `separar-caminhoes.sql` | Aceita `kind = 'split'` em `argus.stay_decisions` e corta a permanência em `org.v_stays_merged` (Collector 1.0.34) | Aplicado em 23/12/2026 |
+| `indicadores-diarios.sql` | `indicadores_diarios` e `indicadores_diarios_site`: permanências, média e ocupação por dia, para os gráficos históricos de Indicadores. Só funções novas de leitura | **Aplicado** (conferido em 26/12/2026) |
+| `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` continua na função, para o painel antigo | **Aplicado** em 26/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -218,7 +220,8 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   (depois de um relance). Agora: a comparação com a última confirmada só vale depois de um "mesmo caminhão" do Claude; "vaga vazia" ou "outro caminhão"
   encerra a queda (`LiveGap.Released`) e apaga as confirmações desde a foto analisada; a referência só aceita confirmações do Claude (`ByAi`).
   Testes `A_truck_leaving_slowly_does_not_confirm_itself` e `Claude_saying_the_bay_is_empty_ends_the_photo_check_of_the_gap` (falham na 1.0.35);
-  a câmera simulada ganhou `SnapshotTruckShift` (caminhão saindo). O registro de 26/12 no painel continua 05:21:32-07:24:31 até ser corrigido.
+  a câmera simulada ganhou `SnapshotTruckShift` (caminhão saindo). O registro de 26/12 foi corrigido no Supabase com uma separação (`kind = 'split'`, saída às
+  07:09:57 e um pedaço de 1 s às 07:24:30, `not_truck`); as fotos de 07:24 (vaga vazia) ficaram como estavam, por decisão do usuário.
 
 ## Claude nas fotos em dúvida (coletor 1.0.30)
 
@@ -370,13 +373,14 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   - `v_stay_facts`: view com `security_invoker`.
   - `dock_shift()`, `stays_no_periodo()`, `dock_hourly()`.
   - **RPCs:**
-    - `kpi_docas(p_de, p_ate)`: mediana, P90, ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
+    - `kpi_docas(p_de, p_ate)`: mediana, P80 (desde 26/12/2026; antes P90, que continua na função), ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
     - `heatmap_docas(p_de, p_ate, p_doca)`: dia da semana × hora.
     - `pareto_excessos(p_de, p_ate, p_dimensao)`: horas acima de 2460 s, classes A, B e C.
   - `weekly_reports` + `gerar_relatorio_semanal(p_data)`: SECURITY DEFINER, sem execução para anon.
 - **Convenções:**
   - As datas são do calendário de Brasília e `p_ate` é inclusivo. O período máximo é de 93 dias.
-  - Mediana e P90 contam só as permanências Closed. As Interrupted ficam fora dos excessos.
+  - Mediana e P80 contam só as permanências Closed. As Interrupted ficam fora dos excessos.
+  - Os relatórios semanais gerados antes de 26/12/2026 têm só `p90_min`: no painel, o P80 deles aparece vazio.
   - O intervalo entre caminhões só conta dentro do mesmo turno.
 - **Limitação:** hora com o coletor desligado conta como doca livre.
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
@@ -408,6 +412,11 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   (developer.axis.com, AXIS Scene Metadata, Fusion tracker e Track consolidation). O que pode ajudar é a posição do caminhão: sumir parado é falha, sair andando é
   saída. Se as perdas longas continuarem: registrar 24 h só da área da D05, sem mudar a contagem, e comparar com as quedas e as fotos. Hoje o
   `OnvifMetadataParser` só lê o horário do frame.
+- **Cruzamento de linha (crossline) na D05, teste adiado pelo usuário em 24/12/2026:** não criar sem pedido. Ideia: duas regras na câmera, só para caminhão ("D05 Entrada" e
+  "D05 Saída", na boca da doca), para confirmar a presença, sem substituí-la: sumiu sem cruzar a saída é provável falha; cruzou é saída; saída e entrada em seguida são
+  dois caminhões. Why: o cruzamento só depende da detecção em movimento, e a Axis informa que o Fusion tracker só considera objetos em movimento. Dá para testar sem mudar o
+  coletor: ele já grava essas regras e não as liga à doca. Comparar 2 a 3 dias com as permanências e as fotos. Riscos: cruzamento perdido, manobra contada mais de uma vez,
+  empilhadeira. Conferir antes se a câmera aceita mais duas regras (a D05 usa cinco).
 - Chamado aberto na Axis sobre a perda da detecção (perguntar também sobre re-identificação de veículos; empilhadeiras na frente do caminhão; caso de 7 min 36 s sem detecção em 22/12 04:38-05:42).
 - Depois de `permanencias-suspeitas.sql`, rodar de novo `juntar-pedacos-90s.sql`, `uniao-manual.sql` e `decisoes-permanencias.sql`, nessa ordem.
 
