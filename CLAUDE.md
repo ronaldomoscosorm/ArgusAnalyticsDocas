@@ -23,8 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.36** (26/12/2026, na `main` pelo PR 19): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
-- A `main` tem até a 1.0.36 (PR 19, 26/12/2026). Tags: `v1.0.34`; a `v1.0.36` ainda não foi criada.
+- **Versão em preparo: 1.0.36** (26/12/2026, na `main` pelo PR 19, tag `v1.0.36`): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
+- A `main` tem até a 1.0.36 (PR 19, 26/12/2026). Tags: `v1.0.34` e `v1.0.36`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -386,7 +386,15 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 23/12/2026)
+## Pendências (atualizado em 26/12/2026)
+
+- **Coletor 1.0.36:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.36-atualizacao.zip`, sem migração nova). Depois, conferir no log das
+  próximas saídas que "a foto confirma que ele continua na vaga" não aparece mais depois de um "EmptyBay" do Claude.
+- **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no
+  CLAUDE.md do painel). Até lá, o site mostra o P90. Quando o painel novo estiver no ar, dá para tirar `p90_min` de `kpi_docas` (não fazer antes).
+- Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,
+  07-13/12 passou de 0 para 45 caminhões (o antigo foi gerado em 19/12, antes da troca D01→D05 do histórico) e 14-20/12 mudou pouco (mediana 48,5 → 49,9 min).
+- Fotos da permanência de 26/12 05:21-07:09 (D05): "última na vaga" e "saindo" são de 07:24, com a vaga vazia; o usuário decidiu deixar como estão.
 
 - **Coletor 1.0.33 (inclui da 1.0.30 à 1.0.32, todas fora da `main`): instalada em 23/12/2026.** Conferido no Supabase nas 5 permanências da D05 entre 08:27 e
   11:02: chegada 0 a 11 s depois da entrada, última na vaga 0 a 17 s antes da saída e saindo 1 a 10 s depois. Numa delas (08:55-09:13) faltou a última na
