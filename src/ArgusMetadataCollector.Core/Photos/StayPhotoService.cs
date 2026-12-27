@@ -934,8 +934,8 @@ public class StayPhotoService : IStayPhotoService
 
     /// <summary>
     /// Foto do caminhão parado, para comparar durante a queda: a mais recente tirada com o caminhão detectado (ou confirmada pelo Claude) que seja
-    /// parecida com outra tirada pelo menos 15 s antes dela. Uma foto do caminhão saindo, com a vaga quase vazia, não tem par e não serve:
-    /// se servisse, a vaga vazia seria confundida com o caminhão.
+    /// parecida com outra tirada pelo menos 15 s antes dela e com o caminhão parado do começo da permanência. Uma foto do caminhão saindo, com a
+    /// vaga quase vazia, não tem par e não serve: se servisse, a vaga vazia seria confundida com o caminhão.
     /// </summary>
     private async Task<byte[]?> ParkedReferenceAsync(StayPhotoSet open, DateTime emptySince, PhotoRegion region, CancellationToken cancellationToken)
     {
@@ -954,13 +954,36 @@ public class StayPhotoService : IStayPhotoService
             samples.Where(s => s.TimeUtc <= at).GroupBy(s => s.ScenarioKey).Any(g => g.Last().Count > 0));
         byte[]? Read(string name) => _store.FullPath(name) is { } full && File.Exists(full) ? File.ReadAllBytes(full) : null;
 
+        // Âncora: o caminhão parado no começo desta permanência (o primeiro par de fotos parecidas com detecção). A referência precisa se parecer com
+        // ela: a câmera também conta caminhões passando perto da vaga, e uma foto "com detecção" pode ser da vaga já vazia. Foi o caso da D05 em
+        // 27/12/2026: caminhão fora da vaga por volta de 06:52:16, referência da vaga vazia e saída registrada às 06:52:56 (vazia × parado: 0,61).
+        var first = await _db.StayPhotos.AsNoTracking().Where(p => p.StayPhotoSetId == open.Id && !Moments.Contains(p.Kind) && p.CapturedAtUtc < emptySince)
+            .OrderBy(p => p.CapturedAtUtc).Take(8).Select(p => new { p.FileName, p.CapturedAtUtc }).ToListAsync(cancellationToken);
+        var early = first.Where(p => Detected(p.CapturedAtUtc)).Select(p => (p.CapturedAtUtc, Bytes: Read(p.FileName))).Where(p => p.Bytes is not null).ToList();
+        byte[]? anchor = null;
+        for (var i = 0; i < early.Count && anchor is null; i++)
+            for (var j = i + 1; j < early.Count; j++)
+                if (early[j].CapturedAtUtc - early[i].CapturedAtUtc >= TimeSpan.FromSeconds(15)
+                    && StayPhotoSimilarity.Score(early[i].Bytes!, early[j].Bytes!, region) >= LiveThreshold)
+                {
+                    anchor = early[j].Bytes;
+                    break;
+                }
+        if (anchor is null)
+            return null;
+        var sameTruck = Math.Clamp(_settings.SimilarityThreshold, 0.05, 0.99);
+
         var good = photos.Where(p => proofs.Contains(p.CapturedAtUtc) || Detected(p.CapturedAtUtc)).Take(8)
             .Select(p => (p.CapturedAtUtc, Bytes: Read(p.FileName))).Where(p => p.Bytes is not null).ToList();
         for (var i = 0; i < good.Count; i++)
+        {
+            if (StayPhotoSimilarity.Score(anchor, good[i].Bytes!, region) is not { } likeAnchor || likeAnchor < sameTruck)
+                continue;
             for (var j = i + 1; j < good.Count; j++)
                 if (good[i].CapturedAtUtc - good[j].CapturedAtUtc >= TimeSpan.FromSeconds(15)
                     && StayPhotoSimilarity.Score(good[i].Bytes!, good[j].Bytes!, region) >= LiveThreshold)
                     return good[i].Bytes;
+        }
         return null;
     }
 

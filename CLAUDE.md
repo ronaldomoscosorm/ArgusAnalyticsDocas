@@ -23,7 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.36** (26/12/2026, na `main` pelo PR 19, tag `v1.0.36`): a conferência por foto não segura mais a doca com a vaga vazia. Ainda não instalada.
+- **Versão em preparo: 1.0.37** (27/12/2026, ramo `claude/referencia-foto-1037`): a foto de referência da conferência precisa se parecer com o caminhão parado do começo da permanência. Ainda não instalada.
+- **Versão instalada no coletor de teste: 1.0.36** (confirmado pelo usuário em 27/12/2026; tag `v1.0.36`).
 - A `main` tem até a 1.0.36 (PR 19, 26/12/2026). Tags: `v1.0.34` e `v1.0.36`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
@@ -46,6 +47,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.34: separação de dois caminhões numa mesma permanência, pela cor, pelo Claude ou pelo botão **Separar**.
     1.0.35: um relance depois da saída não troca mais a foto do caminhão saindo.
     1.0.36: conferência por foto compara só com o caminhão parado; "vaga livre" do Claude encerra a queda e apaga as confirmações seguintes.
+    1.0.37: a referência da conferência por foto precisa se parecer com o caminhão parado do começo da permanência.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -222,6 +224,11 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
   Testes `A_truck_leaving_slowly_does_not_confirm_itself` e `Claude_saying_the_bay_is_empty_ends_the_photo_check_of_the_gap` (falham na 1.0.35);
   a câmera simulada ganhou `SnapshotTruckShift` (caminhão saindo). O registro de 26/12 foi corrigido no Supabase com uma separação (`kind = 'split'`, saída às
   07:09:57 e um pedaço de 1 s às 07:24:30, `not_truck`); as fotos de 07:24 (vaga vazia) ficaram como estavam, por decisão do usuário.
+- **Erro corrigido na 1.0.37** (D05 em 27/12/2026, já com a 1.0.36): o caminhão saiu por volta de 06:52:16 (detecção indo e voltando desde 06:50:39, com 2 caminhões
+  contados às 06:50:45) e a saída ficou em 06:52:56, com as fotos "Parado, no fim" e "Saindo" da vaga vazia. A câmera conta caminhões passando perto da vaga:
+  fotos "com detecção" da vaga vazia viraram a referência, e vazia × vazia deu 0,88 (vazia × caminhão parado: 0,61). Às 06:53:11 o Claude disse "EmptyBay" e a
+  1.0.36 parou a conferência, mas a confirmação de 06:52:56 era anterior. Agora a referência precisa ter nota de `Photos:SimilarityThreshold` (0,68) ou mais com a
+  âncora, o primeiro par de fotos parecidas com detecção da permanência; sem âncora, não há conferência. Teste `An_empty_bay_seen_while_another_truck_is_counted_is_not_the_reference`.
 
 ## Claude nas fotos em dúvida (coletor 1.0.30)
 
@@ -388,8 +395,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 26/12/2026)
 
-- **Coletor 1.0.36:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.36-atualizacao.zip`, sem migração nova). Depois, conferir no log das
-  próximas saídas que "a foto confirma que ele continua na vaga" não aparece mais depois de um "EmptyBay" do Claude.
+- **Coletor 1.0.37:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.37-atualizacao.zip`, sem migração nova; a 1.0.36 já está instalada).
+  Depois, conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão.
 - **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no
   CLAUDE.md do painel). Até lá, o site mostra o P90. Quando o painel novo estiver no ar, dá para tirar `p90_min` de `kpi_docas` (não fazer antes).
 - Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,
