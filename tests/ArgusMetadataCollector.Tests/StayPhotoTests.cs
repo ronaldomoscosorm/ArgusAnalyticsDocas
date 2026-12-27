@@ -661,6 +661,30 @@ public class StayPhotoTests
     }
 
     /// <summary>
+    /// O caminhão sai, mas a câmera continua contando um caminhão (outro, passando perto da vaga): as fotos "com detecção" já mostram a vaga vazia.
+    /// Elas não viram referência, porque não se parecem com o caminhão parado do começo, e a vaga vazia não confirma nada. Até a 1.0.36, a
+    /// referência era a vaga vazia e a saída ficava 40 s depois (D05 em 27/12/2026, 06:52:16 a 06:52:56).
+    /// </summary>
+    [Fact]
+    public async Task An_empty_bay_seen_while_another_truck_is_counted_is_not_the_reference()
+    {
+        await using var site = await Site.StartAsync();
+        await site.ConfigureAsync(liveCheck: true);
+        await site.RunForAsync(TimeSpan.FromMinutes(1), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        site.Camera.SnapshotTruckColor = EmptyBay;                               // o caminhão saiu; outro, perto da vaga, segue contado
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var dropped = site.Time.Now;
+        await site.RunForAsync(TimeSpan.FromSeconds(60), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await site.D01Async()).Occupied);
+        Assert.Empty(await ProofsAsync(site));
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        Assert.Equal(dropped, Assert.Single(await site.SetsAsync()).StayEndUtc);
+    }
+
+    /// <summary>
     /// "Vaga vazia" do Claude encerra a conferência da queda: mesmo que uma foto volte a parecer com o caminhão, ela não confirma mais nada, e as
     /// confirmações de depois da foto analisada são apagadas. Até a 1.0.35, a resposta só parava as perguntas (D05 em 26/12/2026, 07:10:31).
     /// </summary>
