@@ -23,9 +23,9 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.37** (27/12/2026, ramo `claude/referencia-foto-1037`): a foto de referência da conferência precisa se parecer com o caminhão parado do começo da permanência. Ainda não instalada.
+- **Versão em preparo: 1.0.37** (27/12/2026, na `main` pelo PR 22, tag `v1.0.37`): a foto de referência da conferência precisa se parecer com o caminhão parado do começo da permanência. Ainda não instalada.
 - **Versão instalada no coletor de teste: 1.0.36** (confirmado pelo usuário em 27/12/2026; tag `v1.0.36`).
-- A `main` tem até a 1.0.36 (PR 19, 26/12/2026). Tags: `v1.0.34` e `v1.0.36`.
+- A `main` tem até a 1.0.37 (PR 22, 27/12/2026). Tags: `v1.0.34`, `v1.0.36` e `v1.0.37`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -393,7 +393,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 26/12/2026)
+## Pendências (atualizado em 27/12/2026)
 
 - **Coletor 1.0.37:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.37-atualizacao.zip`, sem migração nova; a 1.0.36 já está instalada).
   Depois, conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão.
