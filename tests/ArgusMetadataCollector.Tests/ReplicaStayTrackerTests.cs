@@ -1,8 +1,11 @@
+using System.Text;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using RMTecnologia.ArgusMetadataCollector.Core.Configuration;
 using RMTecnologia.ArgusMetadataCollector.Core.Data;
 using RMTecnologia.ArgusMetadataCollector.Core.Docks;
+using RMTecnologia.ArgusMetadataCollector.Core.Models;
+using RMTecnologia.ArgusMetadataCollector.Core.Models.Entities;
 using RMTecnologia.ArgusMetadataCollector.Core.Replication;
 using RMTecnologia.ArgusMetadataCollector.Core.Services;
 using Xunit;
@@ -104,5 +107,64 @@ public class ReplicaStayTrackerTests
         await replica.RunAsync(12 * 60 + 30);
         Assert.Contains(replica.Rows, x => x.DockCode == "D01" && x.StartUtc == yard.T0.AddMinutes(10));
         Assert.Contains(replica.Rows, x => x.DockCode == "D02" && x.StartUtc == yard.T0.AddMinutes(10));
+    }
+
+    /// <summary>
+    /// Relance de 2 s antes da entrada e caminhão parado por mais que a janela do tempo real (1 h). Com todos os eventos o relance é isolado; só com a
+    /// janela, não. Até a 1.0.37, quando o relance saía da janela, a permanência sumia por alguns segundos (doca em Verde com o caminhão) e voltava
+    /// com outra entrada (D05 em 27/12/2026: relance às 13:51:13, entrada às 13:51:32, Verde às 14:49:19 e "permanência" desde 13:58:42 às 14:53).
+    /// </summary>
+    [Fact]
+    public async Task A_glance_before_the_entry_leaving_the_live_window_does_not_free_the_dock()
+    {
+        var t0 = new DateTime(2026, 12, 27, 16, 47, 0, DateTimeKind.Utc);
+        await using var db = await TestDatabase.CreateAsync();
+        int camera;
+        await using (var scope = db.Scope())
+        {
+            var sp = scope.ServiceProvider;
+            camera = (await sp.GetRequiredService<ICameraService>().CreateAsync("Doca", "127.0.0.1", 554, 443)).Id;
+            await sp.GetRequiredService<IDockMappingService>().CreateAsync(camera, "1", "D05", t0.AddHours(-1), null);
+            var ctx = sp.GetRequiredService<CollectorDbContext>();
+            void Add(double seconds, string? total)
+            {
+                var at = t0.AddSeconds(seconds);
+                var e = new MetadataEvent
+                {
+                    CameraId = camera, ReceivedAtUtc = at, CameraTimeUtc = at, ScenarioKey = "1", AnalyticsEventType = total is null ? "EventInterval" : "",
+                    RawMessage = new RawMessage
+                    {
+                        CameraId = camera, ReceivedAtUtc = at, Format = "xml", Payload = Encoding.UTF8.GetBytes("<x/>"),
+                        PayloadSha256 = Guid.NewGuid().ToString("N"), ParseStatus = ParseStatus.Parsed
+                    }
+                };
+                if (total is not null)
+                    e.Items.Add(new MetadataEventItem { Group = MessageItemGroup.Data, Name = "total", Value = total });
+                ctx.MetadataEvents.Add(e);
+            }
+            for (var minute = 0; minute <= 180; minute++)
+                Add(minute * 60 + 59, null);
+            Add(4, "0");                                                          // vaga vazia (13:47:04)
+            Add(253, "1");                                                        // relance de 2 s (13:51:13)
+            Add(255, "0");
+            Add(272, "1");                                                        // o caminhão (13:51:32), parado até 14:57
+            Add(4222, "0");
+            await ctx.SaveChangesAsync();
+        }
+
+        var tracker = new ReplicaStayTracker();
+        DateTime? lastSuccess = null;
+        var entry = t0.AddSeconds(272);
+        for (var now = t0.AddMinutes(50); now <= t0.AddMinutes(70); now = now.AddSeconds(10))
+        {
+            await using var scope = db.Scope();
+            var mappings = await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockMappings.AsNoTracking().ToListAsync();
+            var batch = await tracker.ComputeAsync(scope.ServiceProvider.GetRequiredService<IDockStayService>(), mappings, new DockStaySettings(),
+                TimeSpan.FromHours(1), lastSuccess, now, CancellationToken.None);
+            var open = batch.Stays.Where(x => x.End == DockStayEnd.Open).ToList();
+            Assert.True(open.Count == 1 && open[0].StartUtc == entry, $"às {now:HH:mm:ss}: {string.Join(", ", batch.Stays.Select(x => $"{x.StartUtc:HH:mm:ss} {x.End}"))}");
+            tracker.Commit(batch, mappings);
+            lastSuccess = now;
+        }
     }
 }

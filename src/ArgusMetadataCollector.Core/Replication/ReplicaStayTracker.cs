@@ -57,8 +57,13 @@ public sealed class ReplicaStayTracker
 
         var computed = report.Stays.ToList();
         var docks = new List<DockReplaceFrom>();
-        foreach (var dock in (bootstrap ? report.Stays : _last)
-                     .Where(x => x.StartUtc < stableFrom && x.EndUtc >= from)
+        var tolerance = TimeSpan.FromSeconds(report.Parameters.GapToleranceSeconds);
+        // Recalculadas desde a entrada: as em andamento no início da janela no ciclo anterior e, no cálculo da janela, as que começam antes do trecho
+        // estável ou na primeira leitura dela (entrada incerta). Sem os eventos de antes da janela, um relance logo antes da entrada não parece isolado
+        // e vira a entrada; quando ele saía da janela, a permanência sumia por alguns segundos e voltava com outra entrada (D05 em 27/12/2026, 14:49).
+        var edge = bootstrap ? Enumerable.Empty<DockStay>() : report.Stays.Where(x => x.StartUncertain || x.StartUtc < stableFrom);
+        foreach (var dock in (bootstrap ? report.Stays : _last.Where(x => x.StartUtc < stableFrom).Concat(edge))
+                     .Where(x => x.EndUtc >= from)
                      .GroupBy(x => (x.CameraId, x.DockCode)))
         {
             var entry = dock.Min(x => x.StartUtc);
@@ -67,9 +72,11 @@ public sealed class ReplicaStayTracker
                 var since = entry - ClockMargin < oldest ? oldest : entry - ClockMargin;
                 var full = await stays.ComputeAsync(
                     new DockStayQuery(dock.Key.CameraId, dock.Key.DockCode, since, now.AddMinutes(1), AsOfUtc: now), cancellationToken);
-                // Entrada já excluída pela retenção: mantém a linha gravada em vez de trocá-la por um pedaço.
-                if (full.Stays.All(x => x.StartUtc != entry))
+                // A entrada verdadeira é a da permanência do cálculo completo que contém a vista (ou começa até a tolerância depois dela: o relance
+                // isolado sai). Nenhuma: a entrada já foi excluída pela retenção, e a linha gravada fica em vez de ser trocada por um pedaço.
+                if (full.Stays.Where(x => x.EndUtc >= entry && x.StartUtc <= entry + tolerance).MinBy(x => x.StartUtc) is not { } real)
                     continue;
+                entry = real.StartUtc;
                 computed.RemoveAll(x => x.CameraId == dock.Key.CameraId && x.DockCode == dock.Key.DockCode);
                 computed.AddRange(full.Stays);
             }
