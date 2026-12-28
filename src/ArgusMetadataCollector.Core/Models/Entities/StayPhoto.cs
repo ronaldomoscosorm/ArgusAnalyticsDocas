@@ -54,6 +54,21 @@ public class DockPresenceProof
     public bool ByAi { get; set; }
 }
 
+/// <summary>
+/// O Claude disse que a vaga estava vazia (ou com outro caminhão) numa queda da detecção. Depois disso, presenças curtas não contam como caminhão
+/// até voltar uma presença longa: são a empilhadeira na vaga, não o caminhão (D05 em 27/12/2026, saída às 23:28:29 e relances até 23:30:20).
+/// </summary>
+public class DockVacancyProof
+{
+    public long Id { get; set; }
+
+    /// <summary>Código da doca, em maiúsculas.</summary>
+    public string DockCode { get; set; } = string.Empty;
+
+    /// <summary>Horário da foto que o Claude analisou.</summary>
+    public DateTime AtUtc { get; set; }
+}
+
 /// <summary>Chave da API do Claude (uma linha). Cifrada pelo <c>ISecretProtector</c>; nunca é devolvida pela API.</summary>
 public class PhotoAiKey
 {

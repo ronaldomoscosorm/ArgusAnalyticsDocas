@@ -30,6 +30,9 @@ public class DockStaySettings
     /// <summary>Quanto tempo uma foto que confirma o caminhão mantém a doca ocupada depois da tolerância (padrão 30 s).</summary>
     public int ProofReachSeconds { get; set; } = 30;
 
+    /// <summary>Depois de o Claude dizer que a vaga está vazia, presenças até este tempo não contam como caminhão (padrão 15 s; 0 desliga).</summary>
+    public int VacantGlanceSeconds { get; set; } = 15;
+
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
     public int MinimumDurationSeconds { get; set; } = 60;

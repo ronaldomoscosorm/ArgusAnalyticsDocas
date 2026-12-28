@@ -23,8 +23,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.37** (27/12/2026, na `main` pelo PR 22, tag `v1.0.37`): a foto de referência da conferência precisa se parecer com o caminhão parado do começo da permanência. Ainda não instalada.
-- **Versão instalada no coletor de teste: 1.0.36** (confirmado pelo usuário em 27/12/2026; tag `v1.0.36`).
+- **Versão em preparo: 1.0.38** (28/12/2026, ramo `claude/janela-tempo-real-1038`): o cálculo em tempo real não perde mais a permanência longa que começa com um relance, e relances depois de uma vaga vazia confirmada pelo Claude não esticam a saída. Ainda não instalada.
+- **Versão instalada no coletor de teste: 1.0.37** (27/12/2026, conferido no log: "Iniciando ArgusMetadataCollector versão 1.0.37.0" às 10:06; tag `v1.0.37`).
 - A `main` tem até a 1.0.37 (PR 22, 27/12/2026). Tags: `v1.0.34`, `v1.0.36` e `v1.0.37`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
@@ -48,10 +48,12 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.35: um relance depois da saída não troca mais a foto do caminhão saindo.
     1.0.36: conferência por foto compara só com o caminhão parado; "vaga livre" do Claude encerra a queda e apaga as confirmações seguintes.
     1.0.37: a referência da conferência por foto precisa se parecer com o caminhão parado do começo da permanência.
+    1.0.38: permanência com entrada incerta ou no começo da janela é recalculada desde a entrada verdadeira (tempo real e réplica); depois de o Claude
+    dizer "vaga vazia", presenças curtas (até 15 s) não contam como caminhão.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
-    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) 1.0.32 (`PhotoUploadStored`) e 1.0.34 (`StaySwaps`).
+    1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) 1.0.32 (`PhotoUploadStored`), 1.0.34 (`StaySwaps`) e 1.0.38 (`VacancyProofs`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
     Não usar `scripts/install-service.ps1` no PowerShell 5.1 (ver Pendências).
   - O ativar/desativar doca existe no coletor desde a 1.0.10, mas **não é usado**: a decisão foi fazer isso no painel.
@@ -73,6 +75,25 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   - O painel abre sem login, com a chave anon (decisão aceita pelo usuário).
   - O projeto tem uma pasta `drizzle/migrations` própria que não é o banco Docas.
     Não crie migração lá para coisas do coletor.
+
+## Janela do cálculo em tempo real (coletor 1.0.38)
+
+- O tempo real (`DockStatusService`, a cada 10 s) calcula a última 1 h e a réplica, as últimas 12 h; `ReplicaStayTracker` recalcula desde a entrada as permanências que
+  passam do começo da janela. **Erro corrigido na 1.0.38** (D05 em 27/12/2026, com a câmera detectando o caminhão sem parar): relance de 2 s às 13:51:13 e entrada às
+  13:51:32. Só com a janela, o relance não parecia isolado e virou a entrada; quando ele saiu da janela (14:49:13), a entrada da janela (13:51:13) e a do ciclo anterior
+  (13:51:32) não bateram, a permanência sumiu, o sinalizador ficou Verde das 14:49:19 às 14:53, as fotos fecharam às 14:48:38 e a permanência voltou "desde 13:58:42".
+  A réplica da madrugada gravou 5 linhas da mesma permanência (entradas de 13:51:14 a 14:39:07); o painel as juntava (13:51:14-14:57:22).
+- Agora também entram no recálculo desde a entrada as permanências da janela com entrada incerta (`StartUncertain`) ou antes do trecho estável, e a entrada verdadeira é a
+  da permanência do cálculo completo que contém a vista (ou começa até a tolerância depois). Teste `A_glance_before_the_entry_leaving_the_live_window_does_not_free_the_dock`.
+- **Relances depois da saída (1.0.38)** (D05 em 27/12/2026): o caminhão saiu às 23:28:29 e a empilhadeira, contada como caminhão por 4, 1 e 1 s até 23:30:20, esticou a
+  saída para 23:29:56; a foto "Saindo" (23:30:00) mostrava a empilhadeira. O filtro de relances isolados não pega, porque os intervalos ficam abaixo da tolerância, e uma
+  regra só pela contagem erraria 23/12/2026 00:47:08 (relances que eram o caminhão saindo). Decisão do usuário: **decidir pela foto**. Quando o Claude responde "vaga vazia"
+  ou "outro caminhão" numa queda, o coletor grava `DockVacancyProofs` (horário da foto analisada); depois dela, presenças até `DockStays:VacantGlanceSeconds` (15 s) não
+  contam até voltar uma presença longa. Só a resposta do Claude vale como prova (a nota local de vaga vazia, 0,56 a 0,61, fica perto da de caminhão tapado). Sem o Claude
+  ligado na doca, nada muda. Testes `Glimpses_after_the_bay_was_seen_empty_do_not_extend_the_stay` e `A_glance_after_Claude_saw_the_bay_empty_does_not_extend_the_stay`.
+  O registro foi corrigido no Supabase com uma separação (saída às 23:28:29 e um pedaço de 1 s às 23:29:55, `not_truck`); a foto "Saindo" continua a da empilhadeira.
+- Dados corrigidos em 28/12/2026: apagadas as 5 linhas contidas de 27/12 em `argus.dock_stays` (cópia em `org.dock_stays_backup_20261228`). Há outras 205 linhas
+  contidas em outra da mesma doca, de 11 a 21/12, provavelmente do mesmo defeito; o painel já as junta. Não foram mexidas.
 
 ## Clientes, sites e contagem de pessoas (Supabase Docas)
 
@@ -395,8 +416,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 27/12/2026)
 
-- **Coletor 1.0.37:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.37-atualizacao.zip`, sem migração nova; a 1.0.36 já está instalada).
-  Depois, conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão.
+- **Coletor 1.0.38:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.38-atualizacao.zip`, sem migração nova; a 1.0.37 já está instalada).
+  Depois, conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma permanência longa fica Verde no meio.
 - **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no
   CLAUDE.md do painel). Até lá, o site mostra o P90. Quando o painel novo estiver no ar, dá para tirar `p90_min` de `kpi_docas` (não fazer antes).
 - Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,

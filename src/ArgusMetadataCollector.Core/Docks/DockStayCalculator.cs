@@ -13,9 +13,10 @@ public readonly record struct DockSample(DateTime TimeUtc, string ScenarioKey, i
 /// <param name="IsolatedGapSeconds">Vaga vazia mínima, antes e depois, para a presença de relance ser considerada isolada.</param>
 /// <param name="IsolatedClusterSeconds">Relances próximos cujo conjunto dura até isto contam como um só; 0 avalia cada relance sozinho.</param>
 /// <param name="ProofReachSeconds">Quanto tempo uma foto que confirma o caminhão mantém a doca ocupada depois da tolerância.</param>
+/// <param name="VacantGlanceSeconds">Depois de uma foto de vaga vazia confirmada pelo Claude, presenças até este tempo não contam; 0 desliga.</param>
 public sealed record DockStayParameters(int GapToleranceSeconds, int MinimumDurationSeconds, int MaxSilenceSeconds,
     string CountItemName, IReadOnlyList<DockStayLevel> Levels, int IsolatedMaxSeconds = 0, int IsolatedGapSeconds = 0,
-    int IsolatedClusterSeconds = 0, int ProofReachSeconds = 30);
+    int IsolatedClusterSeconds = 0, int ProofReachSeconds = 30, int VacantGlanceSeconds = 0);
 
 /// <summary>Como a permanência terminou.</summary>
 public enum DockStayEnd
@@ -72,12 +73,12 @@ public static class DockStayCalculator
     /// </para>
     /// </remarks>
     public static DockStayResult Compute(int cameraId, string dockCode, IEnumerable<DockSample> samples, DockStayParameters parameters,
-        DateTime? asOfUtc = null, IReadOnlyList<DateTime>? proofs = null)
+        DateTime? asOfUtc = null, IReadOnlyList<DateTime>? proofs = null, IReadOnlyList<DateTime>? vacancies = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(parameters);
         // Presenças de relance com a vaga vazia não abrem nem esticam permanências.
-        samples = IsolatedPresenceFilter.Apply(samples as IReadOnlyList<DockSample> ?? samples.ToList(), parameters, asOfUtc);
+        samples = IsolatedPresenceFilter.Apply(samples as IReadOnlyList<DockSample> ?? samples.ToList(), parameters, asOfUtc, vacancies);
 
         var tolerance = TimeSpan.FromSeconds(parameters.GapToleranceSeconds);
         var maxSilence = TimeSpan.FromSeconds(parameters.MaxSilenceSeconds);

@@ -37,6 +37,7 @@ public class CollectorDbContext : DbContext
     public DbSet<StayPhoto> StayPhotos => Set<StayPhoto>();
     public DbSet<StaySwap> StaySwaps => Set<StaySwap>();
     public DbSet<DockPresenceProof> DockPresenceProofs => Set<DockPresenceProof>();
+    public DbSet<DockVacancyProof> DockVacancyProofs => Set<DockVacancyProof>();
     public DbSet<PhotoAiKey> PhotoAiKeys => Set<PhotoAiKey>();
     public DbSet<PeopleCounter> PeopleCounters => Set<PeopleCounter>();
     public DbSet<PlateRead> PlateReads => Set<PlateRead>();
