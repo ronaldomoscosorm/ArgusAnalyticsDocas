@@ -59,6 +59,15 @@ public class StayPhotoConfiguration : IEntityTypeConfiguration<StayPhoto>
     }
 }
 
+public class DockVacancyProofConfiguration : IEntityTypeConfiguration<DockVacancyProof>
+{
+    public void Configure(EntityTypeBuilder<DockVacancyProof> builder)
+    {
+        builder.Property(x => x.DockCode).HasMaxLength(50).IsRequired();
+        builder.HasIndex(x => new { x.DockCode, x.AtUtc });
+    }
+}
+
 public class DockPresenceProofConfiguration : IEntityTypeConfiguration<DockPresenceProof>
 {
     public void Configure(EntityTypeBuilder<DockPresenceProof> builder)

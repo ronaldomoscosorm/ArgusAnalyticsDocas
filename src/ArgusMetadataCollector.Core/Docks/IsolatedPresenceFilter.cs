@@ -21,11 +21,15 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Docks;
 public static class IsolatedPresenceFilter
 {
     /// <summary>As mesmas leituras, com a contagem zerada nas presenças ignoradas. Devolve a lista original quando o filtro está desligado.</summary>
-    public static IReadOnlyList<DockSample> Apply(IReadOnlyList<DockSample> samples, DockStayParameters parameters, DateTime? asOfUtc = null)
+    /// <param name="vacancies">Fotos de vaga vazia confirmadas pelo Claude: depois de cada uma, presenças até
+    /// <see cref="DockStayParameters.VacantGlanceSeconds"/> não contam até voltar uma presença longa.</param>
+    public static IReadOnlyList<DockSample> Apply(IReadOnlyList<DockSample> samples, DockStayParameters parameters, DateTime? asOfUtc = null,
+        IReadOnlyList<DateTime>? vacancies = null)
     {
         ArgumentNullException.ThrowIfNull(samples);
         ArgumentNullException.ThrowIfNull(parameters);
-        if (parameters.IsolatedMaxSeconds <= 0 || samples.Count == 0)
+        var vacant = parameters.VacantGlanceSeconds > 0 && vacancies is { Count: > 0 };
+        if ((parameters.IsolatedMaxSeconds <= 0 && !vacant) || samples.Count == 0)
             return samples;
 
         var ordered = samples.OrderBy(s => s.TimeUtc).ToList();
@@ -49,7 +53,7 @@ public static class IsolatedPresenceFilter
             present = now;
         }
 
-        var shortest = TimeSpan.FromSeconds(parameters.IsolatedMaxSeconds);
+        var shortest = TimeSpan.FromSeconds(Math.Max(0, parameters.IsolatedMaxSeconds));
         var isolation = TimeSpan.FromSeconds(Math.Max(0, parameters.IsolatedGapSeconds));
         var tolerance = TimeSpan.FromSeconds(parameters.GapToleranceSeconds);
         var end = asOfUtc ?? ordered[^1].TimeUtc;
@@ -58,7 +62,7 @@ public static class IsolatedPresenceFilter
         DateTime? lastValidEnd = firstEmpty;
         var known = firstEmpty is not null;
         var cluster = TimeSpan.FromSeconds(Math.Max(0, parameters.IsolatedClusterSeconds));
-        for (var i = 0; i < runs.Count; i++)
+        for (var i = 0; i < runs.Count && parameters.IsolatedMaxSeconds > 0; i++)
         {
             var (start, stop) = runs[i];
             if (stop is not { } runEnd)
@@ -82,6 +86,27 @@ public static class IsolatedPresenceFilter
             }
             lastValidEnd = runEnd;
             known = true;
+        }
+        // Vaga vazia confirmada pelo Claude numa queda: as presenças curtas seguintes, até voltar uma longa, eram a empilhadeira na vaga, não o
+        // caminhão (D05 em 27/12/2026: saída às 23:28:29 e relances de 4, 1 e 1 s até 23:30:20 esticavam a saída). Sem a confirmação, os relances
+        // continuam valendo: logo depois da saída eles podem ser o próprio caminhão saindo (23/12/2026, 00:47:08).
+        if (vacant)
+        {
+            var glance = TimeSpan.FromSeconds(parameters.VacantGlanceSeconds);
+            var proofs = vacancies!.Order().ToList();
+            DateTime? keptEnd = null;
+            foreach (var (start, stop) in runs)
+            {
+                if (ignored.Any(x => x.Start == start))
+                    continue;
+                if (stop is { } runEnd && runEnd - start <= glance && keptEnd is { } after && proofs.Any(v => v > after && v <= start))
+                {
+                    ignored.Add((start, runEnd));
+                    continue;
+                }
+                keptEnd = stop ?? DateTime.MaxValue;
+            }
+            ignored.Sort((a, b) => a.Start.CompareTo(b.Start));
         }
         if (ignored.Count == 0)
             return samples;

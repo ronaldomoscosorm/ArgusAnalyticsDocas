@@ -811,12 +811,12 @@ public class StayPhotoService : IStayPhotoService
                 gap.AiConfirmedUtc = null;
                 var wrong = await _db.DockPresenceProofs.Where(p => p.DockCode == setting.DockCode && p.AtUtc >= question.AtUtc && p.AtUtc >= gap.EmptySinceUtc)
                     .ToListAsync(cancellationToken);
+                _db.DockPresenceProofs.RemoveRange(wrong);
+                // Prova de vaga vazia: os relances curtos seguintes (empilhadeira na vaga) deixam de esticar a permanência (D05 em 27/12/2026, 23:28:29).
+                _db.DockVacancyProofs.Add(new DockVacancyProof { DockCode = setting.DockCode, AtUtc = question.AtUtc });
+                await _db.SaveChangesAsync(cancellationToken);
                 if (wrong.Count > 0)
-                {
-                    _db.DockPresenceProofs.RemoveRange(wrong);
-                    await _db.SaveChangesAsync(cancellationToken);
                     _logger.LogInformation("Fotos da doca {Dock}: {Count} confirmação(ões) desde {At:o} apagada(s) pela resposta do Claude", setting.DockCode, wrong.Count, question.AtUtc);
-                }
                 break;
         }
     }

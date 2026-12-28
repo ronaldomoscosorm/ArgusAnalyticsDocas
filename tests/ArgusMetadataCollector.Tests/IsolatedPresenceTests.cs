@@ -108,6 +108,25 @@ public class IsolatedPresenceTests
         Assert.Equal("00:47:14", Clock(Assert.Single(DockStayCalculator.Compute(1, "D05", samples, On with { IsolatedClusterSeconds = 15 }).Stays).EndUtc));
     }
 
+    /// <summary>
+    /// D05 em 27/12/2026: o caminhão saiu às 23:28:29 e a empilhadeira foi contada como caminhão por 4, 1 e 1 s até 23:30:20 (saída gravada às 23:29:55). Com a vaga vazia
+    /// confirmada pelo Claude às 23:28:44, os relances não contam e a saída fica em 23:28:29; sem a confirmação, ficam (podem ser o caminhão saindo).
+    /// </summary>
+    [Fact]
+    public void Glimpses_after_the_bay_was_seen_empty_do_not_extend_the_stay()
+    {
+        var samples = Feed("23:35:00", ("23:03:39", 1), ("23:28:29", 0), ("23:28:52", 1), ("23:28:56", 0), ("23:29:54", 1), ("23:29:55", 0),
+            ("23:30:19", 1), ("23:30:20", 0));
+        var parameters = On with { IsolatedClusterSeconds = 15, VacantGlanceSeconds = 15 };
+        var vacancy = new[] { At("23:28:44") };
+        Assert.Equal("23:28:29", Clock(Assert.Single(DockStayCalculator.Compute(1, "D05", samples, parameters, vacancies: vacancy).Stays).EndUtc));
+        Assert.Equal("23:29:55", Clock(Assert.Single(DockStayCalculator.Compute(1, "D05", samples, parameters).Stays).EndUtc));   // como foi gravado
+        // Uma presença longa depois da vaga vazia (outro caminhão) continua valendo.
+        var next = Feed("23:45:00", ("23:03:39", 1), ("23:28:29", 0), ("23:31:00", 1), ("23:39:00", 0));
+        var stays = DockStayCalculator.Compute(1, "D05", next, parameters, vacancies: vacancy).Stays;
+        Assert.Equal(new[] { ("23:03:39", "23:28:29"), ("23:31:00", "23:39:00") }, stays.Select(x => (Clock(x.StartUtc), Clock(x.EndUtc))).ToArray());
+    }
+
     /// <summary>Relances em sequência de um caminhão mal detectado continuam valendo: o conjunto é longo.</summary>
     [Fact]
     public void A_long_run_of_glimpses_is_still_a_truck()

@@ -708,6 +708,28 @@ public class StayPhotoTests
         Assert.All(proofs, p => Assert.True(p.AtUtc >= dropped && p.AtUtc <= asked));   // nenhuma depois da foto em dúvida
     }
 
+    /// <summary>
+    /// Depois de o Claude dizer "vaga vazia", um relance curto da empilhadeira não estica a permanência, e a saída fica na queda (D05 em 27/12/2026,
+    /// saída às 23:28:29 e relances até 23:30:20, foto "Saindo" com a empilhadeira).
+    /// </summary>
+    [Fact]
+    public async Task A_glance_after_Claude_saw_the_bay_empty_does_not_extend_the_stay()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 0);              // o Claude vê a vaga vazia
+        await site.RunForAsync(TimeSpan.FromSeconds(4), total: 1);               // a empilhadeira, contada como caminhão
+        await site.RunForAsync(TimeSpan.FromSeconds(90), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        Assert.True(site.Ai.Calls >= 1);
+        await using (var scope = site.Db.Scope())
+            Assert.NotEmpty(await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockVacancyProofs.ToListAsync());
+        Assert.Equal(left, Assert.Single(await site.SetsAsync()).StayEndUtc);
+    }
+
     [Theory]
     [InlineData(PhotoAiVerdict.SameTruck, true, StayDecision.Joined)]
     [InlineData(PhotoAiVerdict.SameTruck, false, StayDecision.None)]

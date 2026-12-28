@@ -612,6 +612,27 @@ namespace RMTecnologia.ArgusMetadataCollector.Core.Data.Migrations
                     b.ToTable("DockSignals");
                 });
 
+            modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.DockVacancyProof", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("INTEGER");
+
+                    b.Property<DateTime>("AtUtc")
+                        .HasColumnType("TEXT");
+
+                    b.Property<string>("DockCode")
+                        .IsRequired()
+                        .HasMaxLength(50)
+                        .HasColumnType("TEXT");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("DockCode", "AtUtc");
+
+                    b.ToTable("DockVacancyProofs");
+                });
+
             modelBuilder.Entity("RMTecnologia.ArgusMetadataCollector.Core.Models.Entities.EventDeclarationSnapshot", b =>
                 {
                     b.Property<int>("Id")

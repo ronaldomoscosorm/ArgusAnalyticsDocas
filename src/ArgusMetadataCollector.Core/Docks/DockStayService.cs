@@ -54,7 +54,8 @@ public class DockStayService : IDockStayService
 
         var parameters = new DockStayParameters(tolerance, minimum, _settings.MaxSilenceSeconds, _settings.CountItemName,
             (_settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels).OrderBy(l => l.FromSeconds).ToList(),
-            _settings.IsolatedMaxSeconds, _settings.IsolatedGapSeconds, _settings.IsolatedClusterSeconds, _settings.ProofReachSeconds);
+            _settings.IsolatedMaxSeconds, _settings.IsolatedGapSeconds, _settings.IsolatedClusterSeconds, _settings.ProofReachSeconds,
+            _settings.VacantGlanceSeconds);
         var dockFilter = string.IsNullOrWhiteSpace(query.DockCode) ? null : query.DockCode.Trim();
 
         var summaries = new List<DockStaySummary>();
@@ -62,9 +63,13 @@ public class DockStayService : IDockStayService
         var proofs = (await _db.DockPresenceProofs.AsNoTracking().Where(p => p.AtUtc >= query.FromUtc && p.AtUtc < query.ToUtc)
                 .Select(p => new { p.DockCode, p.AtUtc }).ToListAsync(cancellationToken))
             .ToLookup(p => p.DockCode, p => p.AtUtc, StringComparer.OrdinalIgnoreCase);
+        var vacancies = (await _db.DockVacancyProofs.AsNoTracking().Where(p => p.AtUtc >= query.FromUtc && p.AtUtc < query.ToUtc)
+                .Select(p => new { p.DockCode, p.AtUtc }).ToListAsync(cancellationToken))
+            .ToLookup(p => p.DockCode, p => p.AtUtc, StringComparer.OrdinalIgnoreCase);
         foreach (var dock in await LoadSamplesAsync(query, parameters.CountItemName, cancellationToken))
         {
-            var result = DockStayCalculator.Compute(dock.CameraId, dock.DockCode, dock.Samples, parameters, query.AsOfUtc, proofs[dock.DockCode].ToList());
+            var result = DockStayCalculator.Compute(dock.CameraId, dock.DockCode, dock.Samples, parameters, query.AsOfUtc, proofs[dock.DockCode].ToList(),
+                vacancies[dock.DockCode].ToList());
             stays.AddRange(result.Stays);
             summaries.Add(new DockStaySummary(dock.CameraId, dock.DockCode, dock.Scenarios,
                 dock.Samples.Count(s => s.Count is not null), dock.IgnoredSamples, result.Stays.Count, result.Discarded,
