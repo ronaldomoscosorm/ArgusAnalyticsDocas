@@ -23,10 +23,10 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.39** (28/12/2026, ramo `claude/pergunta-claude-1039`): a resposta do Claude vale mesmo se um relance começar outra queda antes de ela chegar. Ainda não instalada.
+- **Versão em preparo: 1.0.39** (28/12/2026, na `main` pelo PR 25, tag `v1.0.39`): a resposta do Claude vale mesmo se um relance começar outra queda antes de ela chegar. Ainda não instalada.
 - **Versão instalada no coletor de teste: 1.0.38** (28/12/2026, 07:43 no log; houve reinícios às 07:47 e 07:48; tag `v1.0.38`). O coletor ficou parado das 07:20:34
   às 07:31:52, com caminhão na vaga: a permanência 06:59:33-07:20:20 ficou "Interrompida" (saída desconhecida).
-- A `main` tem até a 1.0.37 (PR 22, 27/12/2026). Tags: `v1.0.34`, `v1.0.36` e `v1.0.37`.
+- A `main` tem até a 1.0.39 (PR 25, 28/12/2026). Tags: `v1.0.34`, `v1.0.36`, `v1.0.37`, `v1.0.38` e `v1.0.39`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -421,7 +421,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 27/12/2026)
+## Pendências (atualizado em 28/12/2026)
 
 - **Coletor 1.0.39:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.39-atualizacao.zip`, sem migração nova; a 1.0.38 já está instalada).
   Instalar fora dos horários com caminhão na doca: com o coletor parado, a permanência fica "Interrompida".
