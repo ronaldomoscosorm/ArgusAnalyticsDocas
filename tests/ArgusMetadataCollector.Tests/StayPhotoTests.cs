@@ -721,12 +721,37 @@ public class StayPhotoTests
         var left = site.Time.Now;
         site.Camera.SnapshotTruckColor = EmptyBay;
         await site.RunForAsync(TimeSpan.FromSeconds(40), total: 0);              // o Claude vê a vaga vazia
-        await site.RunForAsync(TimeSpan.FromSeconds(4), total: 1);               // a empilhadeira, contada como caminhão
-        await site.RunForAsync(TimeSpan.FromSeconds(90), total: 0);
+        await site.DockAsync(TimeSpan.FromSeconds(4), total: 1);                 // a empilhadeira, contada como caminhão por 4 s
+        await site.DockAsync(TimeSpan.FromSeconds(6), total: 0);
+        await site.RunAsync();
+        await site.RunForAsync(TimeSpan.FromSeconds(90));
         await site.RunForAsync(TimeSpan.FromSeconds(30));
         Assert.True(site.Ai.Calls >= 1);
         await using (var scope = site.Db.Scope())
             Assert.NotEmpty(await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockVacancyProofs.ToListAsync());
+        Assert.Equal(left, Assert.Single(await site.SetsAsync()).StayEndUtc);
+    }
+
+    /// <summary>
+    /// Um relance logo depois da pergunta ao Claude, antes de a resposta chegar, começa outra queda; a resposta continua valendo, com o horário da foto
+    /// dela, e o relance não estica a permanência. Até a 1.0.38 a pergunta era descartada (D05 em 28/12/2026: saída às 00:35:16, relances de uma
+    /// máquina de limpeza até 00:35:56 e "vaga vazia" só às 00:36:27).
+    /// </summary>
+    [Fact]
+    public async Task Claude_answer_still_counts_after_a_glance_starts_another_gap()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(20), total: 0);              // 15 s sem detecção: pergunta ao Claude
+        await site.DockAsync(TimeSpan.FromSeconds(2), total: 1);                 // relance antes de a resposta ser lida
+        await site.DockAsync(TimeSpan.FromSeconds(8), total: 0);
+        await site.RunAsync();
+        await site.RunForAsync(TimeSpan.FromSeconds(90));
+        await using (var scope = site.Db.Scope())                                 // a prova é da foto de antes do relance
+            Assert.Contains(await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockVacancyProofs.ToListAsync(), v => v.AtUtc <= left.AddSeconds(20));
         Assert.Equal(left, Assert.Single(await site.SetsAsync()).StayEndUtc);
     }
 

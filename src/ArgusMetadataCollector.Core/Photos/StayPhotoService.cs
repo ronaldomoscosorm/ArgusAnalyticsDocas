@@ -710,7 +710,15 @@ public class StayPhotoService : IStayPhotoService
             return;
         var region = await RegionAsync(setting.DockCode, cancellationToken);
         if (tracking.Gap is not { } gap || gap.EmptySinceUtc != emptySince)
+        {
+            // Um relance encerra a queda antes de a resposta do Claude chegar: a pergunta continua valendo, com o horário da foto dela. Sem isso, a
+            // "vaga vazia" só vinha depois dos relances e não os tirava da permanência (D05 em 28/12/2026: saída às 00:35:16, relances de uma máquina
+            // de limpeza até 00:35:56 e a resposta só às 00:36:27).
+            var pending = tracking.Gap?.Question;
             tracking.Gap = gap = new StayPhotoRuntime.LiveGap(emptySince, await ParkedReferenceAsync(open, emptySince, region, cancellationToken));
+            if (pending is { } question && now - question.AtUtc <= TimeSpan.FromMinutes(5))
+                gap.Question = question;
+        }
         await ReadAnswerAsync(setting, open, gap, cancellationToken);
         if (gap.Released || gap.Reference is null
             || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
