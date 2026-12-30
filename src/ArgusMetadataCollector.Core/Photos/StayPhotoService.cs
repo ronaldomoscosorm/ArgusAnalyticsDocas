@@ -845,7 +845,14 @@ public class StayPhotoService : IStayPhotoService
     /// Começa uma consulta ao Claude, sem esperar a resposta: o ciclo das fotos atende todas as docas e não pode parar por uma. Nulo sem chave ou
     /// no limite do dia.
     /// </summary>
-    private async Task<AiQuestion?> AskAsync(byte[] reference, byte[] current, PhotoRegion region, CancellationToken cancellationToken)
+    private Task<AiQuestion?> AskAsync(byte[] reference, byte[] current, PhotoRegion region, CancellationToken cancellationToken) =>
+        AskAsync((ai, key) => ai.CompareAsync(key, reference, current, region), cancellationToken);
+
+    /// <summary>Como <see cref="AskAsync(byte[], byte[], PhotoRegion, CancellationToken)"/>, perguntando só se há caminhão na vaga da foto.</summary>
+    private Task<AiQuestion?> AskBayAsync(byte[] photo, PhotoRegion region, CancellationToken cancellationToken) =>
+        AskAsync((ai, key) => ai.CheckBayAsync(key, photo, region), cancellationToken);
+
+    private async Task<AiQuestion?> AskAsync(Func<IPhotoAi, string, Task<PhotoAiAnswer>> ask, CancellationToken cancellationToken)
     {
         if (await _db.PhotoAiKeys.AsNoTracking().Select(k => k.ProtectedApiKey).FirstOrDefaultAsync(cancellationToken) is not { } sealedKey)
             return null;
@@ -864,7 +871,7 @@ public class StayPhotoService : IStayPhotoService
             _runtime.AiLastError = $"Limite de {_settings.AiMaxCallsPerDay} consultas por dia atingido; volta amanhã.";
             return null;
         }
-        return new AiQuestion(Task.Run(() => _ai.CompareAsync(key, reference, current, region), CancellationToken.None));
+        return new AiQuestion(Task.Run(() => ask(_ai, key), CancellationToken.None));
     }
 
     /// <inheritdoc />
@@ -1039,7 +1046,7 @@ public class StayPhotoService : IStayPhotoService
 
         DockStay? stay = null;
         IReadOnlyList<StaySuspicion> suspicions = Array.Empty<StaySuspicion>();
-        IReadOnlyList<(StaySwap Swap, Task<PhotoAiAnswer> Answer)> questions = Array.Empty<(StaySwap, Task<PhotoAiAnswer>)>();
+        IReadOnlyList<(StaySwap Swap, StayPhotoRuntime.SwapReview Review)> questions = Array.Empty<(StaySwap, StayPhotoRuntime.SwapReview)>();
         if (analyze)
         {
             // Com o instante atual: sem ele, um relance depois da saída ainda não conta como isolado e empurra o fim da permanência.
@@ -1123,8 +1130,8 @@ public class StayPhotoService : IStayPhotoService
         if (stay is not null)
             await MarkAsync(set, cancellationToken);
         await _db.SaveChangesAsync(cancellationToken);
-        foreach (var (swap, answer) in questions)
-            _runtime.SwapReviews[swap.Id] = answer;
+        foreach (var (swap, review) in questions)
+            _runtime.SwapReviews[swap.Id] = review;
         _logger.LogInformation("Fotos da doca {Dock}: permanência de {Start:o} com {Photos} foto(s) guardada(s){Suspect}{Marks}",
             set.DockCode, start, set.Photos.Count, set.Suspect ? $", {suspicions.Count} momento(s) suspeito(s)" : string.Empty,
             (set.SameTruckScore is { } same ? $", provável mesmo caminhão da anterior (nota {same:0.00})" : string.Empty)
@@ -1140,7 +1147,7 @@ public class StayPhotoService : IStayPhotoService
     /// Confere pelas fotos cada momento suspeito. Com o mesmo caminhão antes e depois, não é troca. Nos vazios longos, compara o caminhão parado dos
     /// dois lados: cor bem diferente separa a permanência; em dúvida, pergunta ao Claude, se ligado na doca; o resto fica para o administrador.
     /// </summary>
-    private async Task<(IReadOnlyList<StaySuspicion>, IReadOnlyList<(StaySwap, Task<PhotoAiAnswer>)>)> CheckMomentsAsync(StayPhotoSet set,
+    private async Task<(IReadOnlyList<StaySuspicion>, IReadOnlyList<(StaySwap, StayPhotoRuntime.SwapReview)>)> CheckMomentsAsync(StayPhotoSet set,
         IReadOnlyList<StaySuspicion> found, DateTime start, DateTime end, CancellationToken cancellationToken)
     {
         var region = await RegionAsync(set.DockCode, cancellationToken);
@@ -1169,7 +1176,7 @@ public class StayPhotoService : IStayPhotoService
 
         var gaps = await ExactGapsAsync(set.DockCode, found, cancellationToken);
         var kept = new List<StaySuspicion>();
-        var questions = new List<(StaySwap, Task<PhotoAiAnswer>)>();
+        var questions = new List<(StaySwap, StayPhotoRuntime.SwapReview)>();
         for (var i = 0; i < found.Count; i++)
         {
             var moment = found[i];
@@ -1193,6 +1200,7 @@ public class StayPhotoService : IStayPhotoService
             var score = before is null || after is null ? null : ScoreFiles(before.FileName, after.FileName, region);
             var swap = new StaySwap { Set = set, FromUtc = gap.From, ToUtc = gap.To, Reason = moment.Describe(), BeforePhotoId = before?.Id, AfterPhotoId = after?.Id };
             Task<PhotoAiAnswer>? answer = null;
+            var firstPiece = false;
             if (parkedBefore is not null && parkedAfter is not null && score is not null)
             {
                 var color = StayPhotoSimilarity.ColorScore(Read(parkedBefore)!, Read(parkedAfter)!, region);
@@ -1202,11 +1210,19 @@ public class StayPhotoService : IStayPhotoService
                 else if (aiCheck && score < LiveThreshold)
                     answer = (await AskAsync(Read(parkedBefore)!, Read(parkedAfter)!, region, cancellationToken))?.Answer;
             }
+            else if (aiCheck && parkedBefore is null && before is not null && from == start && _settings.FalseStartMaxSeconds > 0
+                     && (gap.From - start).TotalSeconds <= _settings.FalseStartMaxSeconds)
+            {
+                // Começo sem caminhão parado na foto: pode ser uma empilhadeira contada como caminhão (D05 em 24/12/2026, 02:47, e em 29/12/2026,
+                // 06:10). Pela foto, e não pelo tempo: em 23/12/2026, 15:34:57, a detecção curta era o caminhão entrando.
+                answer = (await AskBayAsync(Read(before)!, region, cancellationToken))?.Answer;
+                firstPiece = answer is not null;
+            }
             if (score >= Threshold && answer is null)
                 continue;
             set.Swaps.Add(swap);
             if (answer is not null)
-                questions.Add((swap, answer));
+                questions.Add((swap, new StayPhotoRuntime.SwapReview(answer, firstPiece)));
             kept.Add(moment with { BeforePhotoId = before?.Id, AfterPhotoId = after?.Id });
         }
         return (kept, questions);
@@ -1239,20 +1255,31 @@ public class StayPhotoService : IStayPhotoService
     /// <summary>Aplica as respostas do Claude sobre possíveis trocas: outro caminhão separa, o mesmo tira a marcação, e na dúvida fica para o administrador.</summary>
     private async Task ApplySwapReviewsAsync(CancellationToken cancellationToken)
     {
-        foreach (var (swapId, task) in _runtime.SwapReviews.Where(r => r.Value.IsCompleted).ToList())
+        foreach (var (swapId, review) in _runtime.SwapReviews.Where(r => r.Value.Answer.IsCompleted).ToList())
         {
             _runtime.SwapReviews.TryRemove(swapId, out _);
-            var answer = Note(await task);
+            var answer = Note(await review.Answer);
             var swap = await _db.StaySwaps.Include(w => w.Set).ThenInclude(s => s!.Swaps).FirstOrDefaultAsync(w => w.Id == swapId, cancellationToken);
             if (swap?.Set is not { } set)
                 continue;
-            _logger.LogInformation("Fotos da doca {Dock}: vazio de {From:o} a {To:o} (cor {Color:0.00}), o Claude respondeu {Verdict}: {Reason}",
-                set.DockCode, swap.FromUtc, swap.ToUtc, swap.ColorScore, answer.Verdict, answer.Reason ?? answer.Error);
+            if (review.FirstPiece)
+                _logger.LogInformation("Fotos da doca {Dock}: começo da permanência até o vazio de {From:o} a {To:o}, o Claude respondeu {Verdict} sobre a foto: {Reason}",
+                    set.DockCode, swap.FromUtc, swap.ToUtc, answer.Verdict, answer.Reason ?? answer.Error);
+            else
+                _logger.LogInformation("Fotos da doca {Dock}: vazio de {From:o} a {To:o} (cor {Color:0.00}), o Claude respondeu {Verdict}: {Reason}",
+                    set.DockCode, swap.FromUtc, swap.ToUtc, swap.ColorScore, answer.Verdict, answer.Reason ?? answer.Error);
             if (answer.Error is not null)
                 continue;
             swap.AiVerdict = answer.Verdict.ToString();
             swap.AiReason = answer.Reason;
-            if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.DifferentTruck)
+            if (review.FirstPiece)
+            {
+                // Sem caminhão antes do vazio: separando, o trecho do começo fica como "Não é caminhão" pelo tempo mínimo, e a entrada passa
+                // para o fim do vazio. Com caminhão ou em dúvida, fica para o administrador.
+                if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.EmptyBay)
+                    await SetSwapStateAsync(swap, StaySwapState.Split, automatic: true, cancellationToken);
+            }
+            else if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.DifferentTruck)
                 await SetSwapStateAsync(swap, StaySwapState.Split, automatic: true, cancellationToken);
             else if (swap.State == StaySwapState.Open && answer.Verdict == PhotoAiVerdict.SameTruck)
             {

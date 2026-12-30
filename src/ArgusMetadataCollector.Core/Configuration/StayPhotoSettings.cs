@@ -36,6 +36,12 @@ public class StayPhotoSettings
     /// <summary>Vaga vazia, abaixo da tolerância, a partir da qual o momento é suspeito de troca (padrão 20 s).</summary>
     public int SuspectGapSeconds { get; set; } = 20;
 
+    /// <summary>
+    /// Maior trecho no começo da permanência, antes de um vazio suspeito, que o Claude pode tirar sozinho quando a foto dele não mostra caminhão na
+    /// vaga (padrão 300 s; 0 desliga). Caso da D05 em 29/12/2026: empilhadeira contada como caminhão por 36 s, 55 s de vaga vazia e o caminhão depois.
+    /// </summary>
+    public int FalseStartMaxSeconds { get; set; } = 300;
+
     /// <summary>Janela usada para contar quedas seguidas (padrão 5 min).</summary>
     public int SuspectWindowMinutes { get; set; } = 5;
 

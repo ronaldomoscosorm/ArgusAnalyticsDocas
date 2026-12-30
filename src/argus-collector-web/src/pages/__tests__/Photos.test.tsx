@@ -171,6 +171,18 @@ describe("Fotos", () => {
     expect(await screen.findByText(/Claude: mesmo caminhão da permanência anterior\. Mesma cabine branca\./)).toBeInTheDocument();
   });
 
+  it("vai para a página seguinte e continua nela", async () => {
+    const many = Array.from({ length: 25 }, (_, i) => ({ ...plain, id: 100 + i }));
+    api.stayPhotos.mockImplementation(async (f) => ({ total: 25, page: f.page ?? 1, pageSize: 10, items: many.slice(((f.page ?? 1) - 1) * 10, (f.page ?? 1) * 10) }));
+    render(<Photos />, { wrapper });
+    expect(await screen.findByText(/página 1 de 3/)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: "Próxima" }));
+    expect(await screen.findByText(/página 2 de 3/)).toBeInTheDocument();
+    await waitFor(() => expect(api.stayPhotos).toHaveBeenLastCalledWith({ dock: undefined, filter: "marked", page: 2, pageSize: 10 }));
+    await new Promise((r) => setTimeout(r, 300));
+    expect(screen.getByText(/página 2 de 3/)).toBeInTheDocument();
+  });
+
   it("mostra a foto de teste", async () => {
     api.testPhoto.mockResolvedValue("blob:teste");
     render(<Photos />, { wrapper });

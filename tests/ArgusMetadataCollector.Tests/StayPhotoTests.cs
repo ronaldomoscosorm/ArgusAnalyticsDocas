@@ -122,6 +122,16 @@ public class StayPhotoTests
         }
 
         public Task<string?> CheckKeyAsync(string apiKey, CancellationToken cancellationToken = default) => Task.FromResult(KeyProblem);
+
+        /// <summary>Resposta de <see cref="CheckBayAsync"/> (há caminhão na foto?).</summary>
+        public PhotoAiAnswer BayAnswer { get; set; } = new(PhotoAiVerdict.Uncertain, "Não dá para saber.");
+        public int BayCalls;
+
+        public Task<PhotoAiAnswer> CheckBayAsync(string apiKey, byte[] photo, PhotoRegion region)
+        {
+            Interlocked.Increment(ref BayCalls);
+            return Task.FromResult(BayAnswer);
+        }
     }
 
     /// <summary>Banco e câmera da doca D01 (cenário 1) simulados, com relógio manual.</summary>
@@ -850,6 +860,69 @@ public class StayPhotoTests
         Assert.Equal((swaps, swaps == 1), (set.Swaps.Count, set.Suspect));
         if (swaps == 1)
             Assert.Equal((state, verdict.ToString()), (set.Swaps[0].State, set.Swaps[0].AiVerdict));
+    }
+
+    /// <summary>
+    /// D05 em 29/12/2026: a empilhadeira foi contada como caminhão por 36 s (06:10:43), a vaga ficou vazia por 55 s, abaixo da tolerância, e o
+    /// caminhão entrou às 06:12:44. As fotos de entrada mostravam só a empilhadeira. Sem caminhão parado antes do vazio, o Claude diz se há caminhão
+    /// na foto: sem caminhão, separa sozinho, e o começo vira "Não é caminhão"; com caminhão (ele entrando, como em 23/12/2026, 15:34:57) ou em
+    /// dúvida, fica o botão.
+    /// </summary>
+    [Theory]
+    [InlineData(PhotoAiVerdict.EmptyBay, true, StaySwapState.Split)]
+    [InlineData(PhotoAiVerdict.TruckInBay, true, StaySwapState.Open)]
+    [InlineData(PhotoAiVerdict.Uncertain, true, StaySwapState.Open)]
+    [InlineData(PhotoAiVerdict.EmptyBay, false, StaySwapState.Open)]
+    public async Task Claude_takes_off_a_start_with_no_truck_in_the_photo(PhotoAiVerdict verdict, bool aiCheck, StaySwapState state)
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.Uncertain);
+        if (!aiCheck)
+            await site.ConfigureAsync();
+        site.Ai.BayAnswer = new PhotoAiAnswer(verdict, "Só uma empilhadeira na vaga.");
+        var forklift = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;                                   // a empilhadeira andando: as fotos não se repetem
+        await site.RunForAsync(TimeSpan.FromSeconds(20), total: 1);
+        site.Camera.SnapshotTruckColor = new SKColor(40, 160, 60);
+        await site.RunForAsync(TimeSpan.FromSeconds(20));
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(50), total: 0);
+        var arrival = site.Time.Now;
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(4), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+
+        var set = (await site.SetsAsync())[^1];
+        Assert.Equal(forklift, set.StayStartUtc);
+        var swap = Assert.Single(set.Swaps);
+        Assert.Equal((arrival, state, state == StaySwapState.Split), (swap.ToUtc, swap.State, swap.Automatic));
+        Assert.Equal(aiCheck ? 1 : 0, site.Ai.BayCalls);
+        Assert.Equal(aiCheck ? verdict.ToString() : null, swap.AiVerdict);
+        Assert.Equal(0, site.Ai.Calls);                                          // sem caminhão parado antes, não há o que comparar
+        var pieces = StayPhotoUploader.PiecesOf(set, set.StayEndUtc!.Value);
+        Assert.Equal(state == StaySwapState.Split ? arrival : forklift, pieces[^1].Start);
+    }
+
+    /// <summary>Um começo maior que <see cref="StayPhotoSettings.FalseStartMaxSeconds"/> não é perguntado: fica para o administrador.</summary>
+    [Fact]
+    public async Task A_long_start_without_a_parked_truck_is_left_to_the_administrator()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.Uncertain);
+        site.Db.Provider.GetRequiredService<Microsoft.Extensions.Options.IOptions<StayPhotoSettings>>().Value.FalseStartMaxSeconds = 30;
+        site.Ai.BayAnswer = new PhotoAiAnswer(PhotoAiVerdict.EmptyBay, "Só uma empilhadeira na vaga.");
+        site.Camera.SnapshotTruckColor = Pink;
+        await site.RunForAsync(TimeSpan.FromSeconds(20), total: 1);
+        site.Camera.SnapshotTruckColor = new SKColor(40, 160, 60);
+        await site.RunForAsync(TimeSpan.FromSeconds(20));
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(50), total: 0);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(4), total: 1);
+        await site.RunForAsync(TimeSpan.FromMinutes(2), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+
+        var swap = Assert.Single((await site.SetsAsync())[^1].Swaps);
+        Assert.Equal((StaySwapState.Open, 0), (swap.State, site.Ai.BayCalls));
     }
 
     /// <summary>Permanência marcada por uma versão anterior: o vazio aparece para o administrador separar, sem separar sozinho.</summary>

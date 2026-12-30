@@ -230,6 +230,7 @@ const aiVerdicts: Record<PhotoAiVerdict, string> = {
   SameTruck: "mesmo caminhão da permanência anterior",
   DifferentTruck: "caminhão diferente do anterior",
   EmptyBay: "vaga vazia na foto de entrada",
+  TruckInBay: "caminhão na vaga",
   Uncertain: "não deu para saber",
 };
 
@@ -297,7 +298,8 @@ const decisionText = (s: StayPhotoSetView): string | null => {
 const swapAiVerdicts: Record<PhotoAiVerdict, string> = {
   SameTruck: "mesmo caminhão",
   DifferentTruck: "caminhões diferentes",
-  EmptyBay: "vaga vazia na segunda foto",
+  EmptyBay: "sem caminhão na vaga",
+  TruckInBay: "caminhão na vaga antes do vazio",
   Uncertain: "não deu para saber",
 };
 

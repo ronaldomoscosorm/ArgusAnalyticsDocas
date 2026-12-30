@@ -110,10 +110,12 @@ tirando uma foto a cada `captureIntervalSeconds`) ou Failed (`lastError`). `stor
         Description = "Da mais recente para a mais antiga. `suspect` marca possível troca de caminhão; `reasons` diz quando e por quê, em horário de Brasília.",
         OperationId = "ListStayPhotos")]
     [ProducesResponseType(typeof(ApiResponse<StayPhotoPage>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> ListAsync([FromQuery] StayPhotoFilterRequest filter, CancellationToken cancellationToken)
+    public async Task<IActionResult> ListAsync([FromQuery] StayPhotoFilterRequest query, CancellationToken cancellationToken)
     {
-        var page = await _photos.ListAsync(new StayPhotoQuery(filter.Dock, filter.From?.ToUniversalTime(), filter.To?.ToUniversalTime(), filter.SuspectOnly,
-            filter.Page, filter.PageSize, filter.Filter), cancellationToken);
+        // O parâmetro não pode se chamar "filter": com "filter=marked" na URL, o ASP.NET passa a procurar "filter.page", "filter.dock"... e fica tudo no
+        // padrão (página 1, 20 itens, todas as permanências). Era por isso que "Próxima" e o filtro "Mostrar" não funcionavam na tela Fotos (30/12/2026).
+        var page = await _photos.ListAsync(new StayPhotoQuery(query.Dock, query.From?.ToUniversalTime(), query.To?.ToUniversalTime(), query.SuspectOnly,
+            query.Page, query.PageSize, query.Filter), cancellationToken);
         return Ok(Success(page, $"{page.Total} permanência(s) com fotos.", page.Total));
     }
 
