@@ -226,7 +226,10 @@ public class StaySwap
 
     public string? Error { get; set; }
 
-    /// <summary>Resposta do Claude sobre as duas fotos; nula sem consulta.</summary>
+    /// <summary>
+    /// Resposta do Claude sobre as duas fotos ou, no começo da permanência sem caminhão parado antes do vazio, sobre a foto de antes
+    /// (<c>TruckInBay</c> ou <c>EmptyBay</c>); nula sem consulta.
+    /// </summary>
     public string? AiVerdict { get; set; }
 
     public string? AiReason { get; set; }

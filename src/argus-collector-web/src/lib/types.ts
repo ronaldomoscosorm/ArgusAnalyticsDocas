@@ -439,7 +439,7 @@ export type PhotoOverview = {
 };
 /** Consulta ao Claude nas dúvidas. */
 export type PhotoAiView = { hasKey: boolean; model: string; callsToday: number; maxCallsPerDay: number; lastAnswerUtc: string | null; lastError: string | null };
-export type PhotoAiVerdict = "Uncertain" | "SameTruck" | "DifferentTruck" | "EmptyBay";
+export type PhotoAiVerdict = "Uncertain" | "SameTruck" | "DifferentTruck" | "EmptyBay" | "TruckInBay";
 export type StayPhotoKind = "Pending" | "Entry" | "Exit" | "Suspect" | "Leaving" | "Parked" | "Arriving" | "LastSeen";
 export type StayPhotoView = { id: number; kind: StayPhotoKind; capturedAtUtc: string; note: string | null; bytes: number };
 export type StayDecision = "None" | "Joined" | "KeptSeparate" | "StartAdjusted" | "KeptStart";

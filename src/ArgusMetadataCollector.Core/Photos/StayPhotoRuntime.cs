@@ -71,7 +71,7 @@ public sealed class StayPhotoRuntime : IDisposable
     internal ConcurrentDictionary<int, StayReview> Reviews { get; } = new();
 
     /// <summary>Consultas ao Claude sobre possíveis trocas dentro de uma permanência, por <c>StaySwap.Id</c>.</summary>
-    internal ConcurrentDictionary<int, Task<PhotoAiAnswer>> SwapReviews { get; } = new();
+    internal ConcurrentDictionary<int, SwapReview> SwapReviews { get; } = new();
 
     /// <summary>Por que o último envio de fotos ao Supabase falhou; nulo se funcionou.</summary>
     internal string? UploadError { get; set; }
@@ -98,6 +98,12 @@ public sealed class StayPhotoRuntime : IDisposable
 
     /// <summary>Pergunta em andamento sobre a permanência <paramref name="PreviousSetId"/> e a seguinte.</summary>
     internal sealed record StayReview(Task<PhotoAiAnswer> Answer, int PreviousSetId, DateTime PreviousEndUtc, double Score);
+
+    /// <param name="FirstPiece">
+    /// A pergunta é se há caminhão na foto do trecho antes do vazio, no começo da permanência (<see cref="IPhotoAi.CheckBayAsync"/>), e não a
+    /// comparação dos caminhões dos dois lados.
+    /// </param>
+    internal sealed record SwapReview(Task<PhotoAiAnswer> Answer, bool FirstPiece);
 
     /// <summary>Último envio de decisões ao Supabase; sem conexão, tenta de novo no máximo a cada minuto.</summary>
     internal DateTime? LastSyncAttemptUtc { get; set; }

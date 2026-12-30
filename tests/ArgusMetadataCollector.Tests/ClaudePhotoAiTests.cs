@@ -89,6 +89,29 @@ public class ClaudePhotoAiTests
     [InlineData("""{"verdict":"same_truck"}""", PhotoAiVerdict.Uncertain)]
     public void Only_a_confident_answer_counts(string json, PhotoAiVerdict expected) => Assert.Equal(expected, ClaudePhotoAi.Read(json).Verdict);
 
+    [Fact]
+    public async Task Asks_about_a_single_photo_whether_a_truck_is_in_the_bay()
+    {
+        await using var api = await FakeApi.StartAsync();
+        api.Reply = """{"reason":"Só uma empilhadeira na vaga.","verdict":"empty_bay","confidence":"high"}""";
+        var answer = await api.Client().CheckBayAsync("chave", Photo, new PhotoRegion(0.5, 0.2, 0.25, 0.7));
+        Assert.Equal(new PhotoAiAnswer(PhotoAiVerdict.EmptyBay, "Só uma empilhadeira na vaga."), answer);
+        var root = api.Request!.RootElement;
+        Assert.Single(root.GetProperty("messages")[0].GetProperty("content").EnumerateArray().Where(c => c.GetProperty("type").GetString() == "image"));
+        var verdicts = root.GetProperty("output_config").GetProperty("format").GetProperty("schema").GetProperty("properties").GetProperty("verdict")
+            .GetProperty("enum").EnumerateArray().Select(v => v.GetString());
+        Assert.Equal(new[] { "truck", "empty_bay", "uncertain" }, verdicts);
+        Assert.Contains("Empilhadeiras", root.GetProperty("system").ToString());
+        Assert.NotNull((await api.Client().CheckBayAsync("chave", new byte[] { 1, 2, 3 }, PhotoRegion.Default)).Error);
+    }
+
+    [Theory]
+    [InlineData("""{"reason":"r","verdict":"truck","confidence":"high"}""", PhotoAiVerdict.TruckInBay)]
+    [InlineData("""{"reason":"r","verdict":"empty_bay","confidence":"high"}""", PhotoAiVerdict.EmptyBay)]
+    [InlineData("""{"reason":"r","verdict":"empty_bay","confidence":"low"}""", PhotoAiVerdict.Uncertain)]
+    [InlineData("""{"reason":"r","verdict":"same_truck","confidence":"high"}""", PhotoAiVerdict.Uncertain)]
+    public void Only_a_confident_answer_about_the_bay_counts(string json, PhotoAiVerdict expected) => Assert.Equal(expected, ClaudePhotoAi.ReadBay(json).Verdict);
+
     [Theory]
     [InlineData(401, "recusada")]
     [InlineData(429, "Limite de uso")]

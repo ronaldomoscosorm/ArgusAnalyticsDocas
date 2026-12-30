@@ -23,8 +23,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão em preparo: 1.0.39** (28/12/2026, ramo `claude/pergunta-claude-1039`): a resposta do Claude vale mesmo se um relance começar outra queda antes de ela chegar. Ainda não instalada.
-- **Versão instalada no coletor de teste: 1.0.38** (28/12/2026, 07:43 no log; houve reinícios às 07:47 e 07:48; tag `v1.0.38`). O coletor ficou parado das 07:20:34
+- **Versão em preparo: 1.0.40** (30/12/2026, ramo `claude/project-thread-die9wk`): o Claude tira sozinho o começo de uma permanência sem caminhão na foto
+  (empilhadeira contada como caminhão antes de um vazio). Ainda não instalada.
+- **1.0.39** (PR 25, na `main`): a resposta do Claude vale mesmo se um relance começar outra queda antes de ela chegar. Instalada no coletor de teste em
+  29/12/2026, 21:56 (log do dia).
+- **Versão instalada no coletor de teste antes da 1.0.39: 1.0.38** (28/12/2026, 07:43 no log; houve reinícios às 07:47 e 07:48; tag `v1.0.38`). O coletor ficou parado das 07:20:34
   às 07:31:52, com caminhão na vaga: a permanência 06:59:33-07:20:20 ficou "Interrompida" (saída desconhecida).
 - A `main` tem até a 1.0.37 (PR 22, 27/12/2026). Tags: `v1.0.34`, `v1.0.36` e `v1.0.37`.
 - **Versão instalada do coletor: 1.0.34** (23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
@@ -52,6 +55,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.38: permanência com entrada incerta ou no começo da janela é recalculada desde a entrada verdadeira (tempo real e réplica); depois de o Claude
     dizer "vaga vazia", presenças curtas (até 15 s) não contam como caminhão.
     1.0.39: a pergunta ao Claude continua valendo quando um relance começa outra queda antes da resposta.
+    1.0.40: começo da permanência sem caminhão na foto (empilhadeira antes de um vazio) separado sozinho pelo Claude.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -198,9 +202,18 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 - Primeira separação automática em caso real: D05 em 24/12/2026, vazio de 29 s (00:25:39 a 00:26:08). O usuário confirmou que eram dois caminhões.
 - Empilhadeira contada como caminhão na entrada (a câmera a classifica como `truck`): D05 em 24/12/2026, detecções de 1 a 5 s desde 02:47:17, vaga vazia
   por 36 s e o caminhão real às 02:48:30. Corrigir com **Separar** no vazio: o trecho da empilhadeira vira "Não é caminhão" pelo tempo mínimo.
-- **Proposta adiada pelo usuário em 24/12/2026, ainda sem versão (não implementar sem pedido):** corrigir sozinho essa entrada, decidindo pela foto do início;
-  na dúvida, Claude ou o administrador. Não usar só o tempo: em 23/12/2026, 15:34:57, a detecção curta era o caminhão entrando. Desde 19/12, cerca de
-  22 de 140 permanências da D05 começam com esse padrão. Testar antes com as fotos guardadas.
+- **Entrada falsa corrigida pelo Claude (1.0.40, pedido do usuário em 30/12/2026):** caso da D05 em 29/12/2026, empilhadeira contada como caminhão de 06:10:43 a
+  06:11:19, vaga vazia por 55 s e o caminhão (DAF branco) de 06:12:44 a 07:01:59; as fotos "Entrando" e "Parado, no início" mostravam só a empilhadeira, e a
+  separação automática não agia porque antes do vazio não havia foto de caminhão parado. Agora, no **primeiro** vazio suspeito, sem caminhão parado antes
+  dele, com o Claude ligado na doca e o começo até `Photos:FalseStartMaxSeconds` (300 s; 0 desliga), o coletor pergunta ao Claude se há caminhão na foto mais
+  perto do vazio (`IPhotoAi.CheckBayAsync`, uma foto, recorte da vaga). "Sem caminhão" com confiança alta separa sozinho (o começo vira "Não é caminhão" pelo
+  tempo mínimo, ou uma permanência curta se passar de 60 s); "caminhão na vaga" (`TruckInBay`) ou dúvida deixam o botão. Não decide pelo tempo: em
+  23/12/2026, 15:34:57, a detecção curta era o caminhão entrando. Testes `Claude_takes_off_a_start_with_no_truck_in_the_photo` e
+  `A_long_start_without_a_parked_truck_is_left_to_the_administrator`.
+  - Conferência feita antes (30/12/2026) com as fotos do Supabase: 21 permanências da D05 desde 21/12 começam com um trecho seguido de vazio de 20 s ou mais e
+    têm foto do começo. Em 19 a foto mostra o caminhão (entrando ou já parado); só 2 eram empilhadeira (24/12 02:47:17 e 29/12 06:10:43). A conferência foi
+    feita olhando as fotos, não com a API: a pergunta nova ao Claude **não foi testada com a API real**. Antes de 21/12 não há fotos no Supabase.
+  - O registro de 29/12 06:10:43 não foi corrigido no Supabase: usar **Separar** na tela Fotos (vazio de 06:11:19 a 06:12:15).
 
 ## Fotos no Supabase para o painel (coletor 1.0.31)
 
@@ -423,9 +436,11 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 27/12/2026)
 
-- **Coletor 1.0.39:** instalar no coletor de teste (`publish/ArgusMetadataCollector-1.0.39-atualizacao.zip`, sem migração nova; a 1.0.38 já está instalada).
-  Instalar fora dos horários com caminhão na doca: com o coletor parado, a permanência fica "Interrompida".
-  Depois, conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma permanência longa fica Verde no meio.
+- **Coletor 1.0.40:** gerar o pacote no Mac e instalar no coletor de teste (sem migração nova; a 1.0.39 já está instalada). Instalar fora dos horários com
+  caminhão na doca: com o coletor parado, a permanência fica "Interrompida". Depois, procurar no log "o Claude respondeu ... sobre a foto" e conferir se as
+  separações automáticas do começo eram mesmo empilhadeira.
+- **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
+  permanência longa fica Verde no meio.
 - **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no
   CLAUDE.md do painel). Até lá, o site mostra o P90. Quando o painel novo estiver no ar, dá para tirar `p90_min` de `kpi_docas` (não fazer antes).
 - Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,
