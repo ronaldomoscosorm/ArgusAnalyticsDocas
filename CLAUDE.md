@@ -187,6 +187,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `separar-caminhoes.sql` | Aceita `kind = 'split'` em `argus.stay_decisions` e corta a permanência em `org.v_stays_merged` (Collector 1.0.34) | Aplicado em 23/12/2026 |
 | `indicadores-diarios.sql` | `indicadores_diarios` e `indicadores_diarios_site`: permanências, média e ocupação por dia, para os gráficos históricos de Indicadores. Só funções novas de leitura | **Aplicado** (conferido em 26/12/2026) |
 | `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` continua na função, para o painel antigo | **Aplicado** em 26/12/2026 |
+| `indicadores-sem-p90.sql` | Retira `p90_min` de `kpi_docas` e `kpi_docas_site` (o painel com o P80 já estava no ar). Desfazer: rodar de novo `indicadores-p80.sql` | **Aplicado** em 31/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -485,7 +486,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   - `v_stay_facts`: view com `security_invoker`.
   - `dock_shift()`, `stays_no_periodo()`, `dock_hourly()`.
   - **RPCs:**
-    - `kpi_docas(p_de, p_ate)`: mediana, P80 (desde 26/12/2026; antes P90, que continua na função), ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
+    - `kpi_docas(p_de, p_ate)`: mediana, P80 (desde 26/12/2026; o P90 saiu da função em 31/12/2026), ocupação, tempo livre, intervalo entre caminhões, % acima do Laranja.
     - `heatmap_docas(p_de, p_ate, p_doca)`: dia da semana × hora.
     - `pareto_excessos(p_de, p_ate, p_dimensao)`: horas acima de 2460 s, classes A, B e C.
   - `weekly_reports` + `gerar_relatorio_semanal(p_data)`: SECURITY DEFINER, sem execução para anon.
@@ -510,7 +511,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
   permanência longa fica Verde no meio.
 - **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): **no ar** em doca.rmtecho.com.br (conferido em 31/12/2026: os arquivos publicados são os
-  do `doca-8a313cf.zip`, a tela Indicadores lê `p80_min`, e as rotas respondem 200). Opcional, só com pedido: tirar `p90_min` de `kpi_docas`.
+  do `doca-8a313cf.zip`, a tela Indicadores lê `p80_min`, e as rotas respondem 200). `p90_min` retirado de `kpi_docas` e `kpi_docas_site` em 31/12/2026 (`docs/indicadores-sem-p90.sql`).
 - Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,
   07-13/12 passou de 0 para 45 caminhões (o antigo foi gerado em 19/12, antes da troca D01→D05 do histórico) e 14-20/12 mudou pouco (mediana 48,5 → 49,9 min).
 - Fotos da permanência de 26/12 05:21-07:09 (D05): "última na vaga" e "saindo" são de 07:24, com a vaga vazia; o usuário decidiu deixar como estão.
