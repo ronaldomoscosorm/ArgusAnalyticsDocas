@@ -24,8 +24,10 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 ## Ambiente
 
 - **Versão 1.0.42** (PR 30, na `main`, tag `v1.0.42`, 31/12/2026; pacotes gerados no Mac às 08:49): a contagem do cenário é conferida com o limite (`Threshold`) do mesmo cenário
-  (contagem parada e reconexão do coletor), e, com o Claude ligado, a foto de referência da conferência por foto precisa mostrar um caminhão para ele. Ainda não instalada. Pode ser instalada com caminhão parado: ao voltar, ela lê o limite que a câmera repete na reconexão e mantém a permanência (e refaz as
-  de 31/12 08:05 e 08:19, porque os eventos `Initialized` já estão gravados). Ainda não conferido com a câmera real.
+  (contagem parada e reconexão do coletor), e, com o Claude ligado, a foto de referência da conferência por foto precisa mostrar um caminhão para ele. **Instalada no coletor de teste em 31/12/2026, ~08:55, com o caminhão parado.** Conferido no Supabase: a câmera
+  repetiu o limite às 08:55:01 ("ocupado desde 08:03:39") e o coletor juntou o caminhão numa permanência só, de 08:03:38 a 09:01:21 (57 min 43 s, Vermelho), sem as
+  interrupções de 08:05 e 08:19 e sem entrada incerta; saiu do SEM DADOS sem salvar o cenário. A permanência falsa passou a terminar às 07:48:55 (limite repetido na
+  reconexão das 07:48), e as oscilações do limite de 07:55:09 a 07:56:45 viraram uma presença de 96 s, já "Não é caminhão".
 - **Versão 1.0.41** (PR 29, tag `v1.0.41`, **instalada no coletor de teste em 31/12/2026, 07:48**): "vaga vazia" do Claude numa queda encerra a permanência na hora, mesmo que o caminhão
   seguinte entre antes da tolerância (troca rápida); conferência por foto até 60 min com o Claude confirmando o caminhão e, sem foto de referência, pergunta
   ao Claude se há caminhão na vaga.
@@ -71,6 +73,9 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     precisa mostrar um caminhão para ele.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
+  - Marcar uma permanência como "Não é caminhão" no Supabase: linha em `org.stay_reviews` (`collector_id`, `camera_id`, `dock_code`, `start_utc` da permanência,
+    `decision = 'not_truck'` ou `'truck'`); `v_dock_stays` passa a mostrar `analysis`/`counts` pela revisão e `reviewed = true`. É o que tira uma permanência
+    inteira da contagem (a separação, `kind = 'split'`, só corta).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
     1.0.15 (`PeopleOverlay`, `OverlayManualReset`), 1.0.18 (`DockSignals`), 1.0.20 (`DeviceKind`), 1.0.22 (`PlateReads`), 1.0.26 (`DockRecordingTriggers`), 1.0.27 (`StayPhotos`), 1.0.28 (`PhotoComparison`) 1.0.30 (`LivePhotoCheck`, `PhotoAi`) 1.0.31 (`PhotoUpload`) 1.0.32 (`PhotoUploadStored`), 1.0.34 (`StaySwaps`) e 1.0.38 (`VacancyProofs`).
   - Rodar sempre como serviço do Windows: aberto numa janela do PowerShell, o coletor para quando ela é fechada.
@@ -117,7 +122,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   nota depois de o Claude ver um caminhão nela (`CheckBayAsync`, uma vez por permanência e por foto); "vaga vazia" ou dúvida tiram a referência e a queda
   segue como sem referência. Sem chave, no limite do dia ou com erro da API, vale a regra de antes.
 - Correção manual feita em 31/12/2026 no coletor de teste: as 13 confirmações (Ids 2065 a 2077 de `DockPresenceProofs`) apagadas com o `sqlite3.exe`, com o serviço
-  parado. Faltam no Supabase: tirar da contagem 07:27:34-08:00:54 e juntar o caminhão desde 08:03:38 (cortado às 08:05 pela parada do serviço).
+  parado. No Supabase, a permanência falsa (07:27:34-07:48:55 depois da 1.0.42) foi marcada "Não é caminhão" em `org.stay_reviews` (revisão manual,
+  `decision = 'not_truck'`; para desfazer, apagar a linha). O caminhão de 08:03:38 não precisou de correção: a 1.0.42 o refez sozinha.
 - Testes: `ThresholdStateTests` (7) e `An_empty_bay_counted_as_a_truck_does_not_confirm_itself`, `A_real_truck_reference_is_confirmed_once_and_photos_keep_the_dock`.
   O Claude simulado dos testes passou a responder "há caminhão?" pela foto (a cor do fundo é a vaga vazia) quando o teste não fixa a resposta.
 
@@ -494,8 +500,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 31/12/2026)
 
-- **Coletor 1.0.42:** instalar `publish/ArgusMetadataCollector-1.0.42-atualizacao.zip` (sem migração nova); pode ser com caminhão parado (ver acima). Depois, procurar no log
-  "limite" (sentido aprendido do cenário 1) e "foto de referência da permanência". Evitar reiniciar o coletor com caminhão na vaga até instalar.
+- **Coletor 1.0.42 (instalado em 31/12/2026, ~08:55):** procurar no log "limite ativo = vaga vazia" (sentido aprendido do cenário 1) e, nas próximas quedas
+  com o Claude, "foto de referência da permanência". Acompanhar se o limite cria presenças curtas falsas quando a câmera oscila (caso de 07:55 a 07:56).
 - **Coletor 1.0.41 (instalado em 31/12/2026, 07:48):** conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
 - 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
   vazio tinha sido descartado). 30/12 13:21-14:45 juntado por SQL no mesmo dia (duas linhas `join`).
