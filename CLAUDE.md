@@ -186,7 +186,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `fotos-visitante.sql` | Libera as fotos do site do painel aberto a quem não tem login (LGPD: placas e pessoas) | **Aplicado** em 23/12/2026 |
 | `separar-caminhoes.sql` | Aceita `kind = 'split'` em `argus.stay_decisions` e corta a permanência em `org.v_stays_merged` (Collector 1.0.34) | Aplicado em 23/12/2026 |
 | `indicadores-diarios.sql` | `indicadores_diarios` e `indicadores_diarios_site`: permanências, média e ocupação por dia, para os gráficos históricos de Indicadores. Só funções novas de leitura | **Aplicado** (conferido em 26/12/2026) |
-| `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` continua na função, para o painel antigo | **Aplicado** em 26/12/2026 |
+| `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` ficou na função até 31/12/2026 (ver a linha seguinte) | **Aplicado** em 26/12/2026 |
 | `indicadores-sem-p90.sql` | Retira `p90_min` de `kpi_docas` e `kpi_docas_site` (o painel com o P80 já estava no ar). Desfazer: rodar de novo `indicadores-p80.sql` | **Aplicado** em 31/12/2026 |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
@@ -501,7 +501,9 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 31/12/2026)
 
-- **Coletor 1.0.42 (instalado em 31/12/2026, ~08:55):** procurar no log "limite ativo = vaga vazia" (sentido aprendido do cenário 1) e, nas próximas quedas
+- **Coletor 1.0.42 (instalado em 31/12/2026, ~08:55):** normalizado (conferido no Supabase às 11:00): depois do caminhão das 08:03:38-09:01:21, as permanências
+  da D05 seguem normais (09:12:59-10:07:33, 54,6 min; 10:12:07 em andamento, 14 quedas absorvidas), sem entrada incerta, e os cinco cenários voltaram a mandar a
+  contagem. Ainda falta procurar no log "limite ativo = vaga vazia" (sentido aprendido do cenário 1) e, nas próximas quedas
   com o Claude, "foto de referência da permanência". Acompanhar se o limite cria presenças curtas falsas quando a câmera oscila (caso de 07:55 a 07:56).
 - **Coletor 1.0.41 (instalado em 31/12/2026, 07:48):** conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
 - 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
