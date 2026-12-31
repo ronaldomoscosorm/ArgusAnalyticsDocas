@@ -123,14 +123,22 @@ public class StayPhotoTests
 
         public Task<string?> CheckKeyAsync(string apiKey, CancellationToken cancellationToken = default) => Task.FromResult(KeyProblem);
 
-        /// <summary>Resposta de <see cref="CheckBayAsync"/> (há caminhão na foto?).</summary>
-        public PhotoAiAnswer BayAnswer { get; set; } = new(PhotoAiVerdict.Uncertain, "Não dá para saber.");
+        /// <summary>
+        /// Resposta de <see cref="CheckBayAsync"/> (há caminhão na foto?). Nula: responde pela foto, como o Claude real, olhando a vaga da câmera
+        /// simulada (a cor do fundo é a vaga vazia).
+        /// </summary>
+        public PhotoAiAnswer? BayAnswer { get; set; }
         public int BayCalls;
 
         public Task<PhotoAiAnswer> CheckBayAsync(string apiKey, byte[] photo, PhotoRegion region)
         {
             Interlocked.Increment(ref BayCalls);
-            return Task.FromResult(BayAnswer);
+            if (BayAnswer is { } answer)
+                return Task.FromResult(answer);
+            using var bitmap = SKBitmap.Decode(photo);
+            var pixel = bitmap.GetPixel(bitmap.Width * 6 / 10, bitmap.Height * 83 / 100);
+            var empty = Math.Abs(pixel.Red - 120) + Math.Abs(pixel.Green - 120) + Math.Abs(pixel.Blue - 125) < 30;
+            return Task.FromResult(empty ? new PhotoAiAnswer(PhotoAiVerdict.EmptyBay, "Vaga vazia.") : new PhotoAiAnswer(PhotoAiVerdict.TruckInBay, "Caminhão na vaga."));
         }
     }
 
@@ -670,6 +678,42 @@ public class StayPhotoTests
         Assert.True((await site.D01Async()).Occupied);                           // até a 1.0.41, livre depois de 15 min
         await site.RunForAsync(TimeSpan.FromMinutes(31));
         Assert.False((await site.D01Async()).Occupied);                          // o limite continua existindo
+    }
+
+    /// <summary>
+    /// D05 em 31/12/2026: a câmera contou um caminhão às 07:27:34 com a vaga vazia, e as fotos "do caminhão parado" dessa permanência eram da vaga
+    /// vazia. Quando a detecção caiu, cada foto da vaga vazia se pareceu com a referência (notas 0,89 a 0,99): 13 confirmações mantiveram a doca
+    /// ocupada e juntaram o caminhão seguinte. Com o Claude ligado, a referência agora precisa mostrar um caminhão para ele.
+    /// </summary>
+    [Fact]
+    public async Task An_empty_bay_counted_as_a_truck_does_not_confirm_itself()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.Uncertain, liveCheck: true);
+        site.Camera.SnapshotTruckColor = EmptyBay;                               // contado como caminhão, mas a foto mostra a vaga vazia
+        await site.RunForAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(90));
+
+        Assert.False((await site.D01Async()).Occupied);                          // até a 1.0.41, ocupada pelas confirmações da vaga vazia
+        Assert.DoesNotContain(await ProofsAsync(site), p => !p.ByAi);
+        Assert.True(site.Ai.BayCalls >= 1);
+    }
+
+    /// <summary>Com um caminhão de verdade na referência, o Claude o confirma uma vez e a conferência pela nota continua como antes.</summary>
+    [Fact]
+    public async Task A_real_truck_reference_is_confirmed_once_and_photos_keep_the_dock()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.Uncertain, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(5), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        for (var i = 0; i < 12; i++)                                             // 2 min sem detecção, com o caminhão na foto
+        {
+            await site.RunForAsync(TimeSpan.FromSeconds(10));
+            Assert.True((await site.D01Async()).Occupied);
+        }
+        Assert.Contains(await ProofsAsync(site), p => !p.ByAi);
+        Assert.Equal(1, site.Ai.BayCalls);
     }
 
     /// <summary>

@@ -125,6 +125,18 @@ public sealed class StayPhotoRuntime : IDisposable
 
         /// <summary>Queda em conferência ao vivo.</summary>
         public LiveGap? Gap { get; set; }
+
+        /// <summary>Pergunta ao Claude se a foto de referência da permanência mostra um caminhão (uma por permanência e por foto).</summary>
+        public ReferenceCheck? Reference { get; set; }
+    }
+
+    /// <summary>Conferência, pelo Claude, da foto usada como caminhão parado na conferência ao vivo.</summary>
+    /// <param name="SetId">Permanência (<c>StayPhotoSet.Id</c>).</param>
+    /// <param name="Photo">Foto perguntada.</param>
+    internal sealed record ReferenceCheck(int SetId, byte[] Photo, Task<PhotoAiAnswer> Answer)
+    {
+        /// <summary>Verdadeiro: a foto mostra o caminhão; falso: não mostra; nulo: ainda sem resposta lida.</summary>
+        public bool? Truck { get; set; }
     }
 
     /// <param name="Stored">Já está gravada entre as fotos da permanência.</param>
@@ -140,6 +152,9 @@ public sealed class StayPhotoRuntime : IDisposable
         /// (<see cref="PhotoAiVerdict.TruckInBay"/>).
         /// </summary>
         public byte[]? Reference { get; set; } = Reference;
+
+        /// <summary>A referência pode confirmar o caminhão pela nota: sem o Claude na doca, ou depois de ele ver um caminhão nela.</summary>
+        public bool ReferenceTrusted { get; set; }
 
         /// <summary>Uma foto confirmou o caminhão depois da última foto de saída: a próxima que não o mostrar é a dele saindo.</summary>
         public bool LeavingPending { get; set; }
