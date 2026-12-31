@@ -509,8 +509,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
   mesmo empilhadeira.
 - **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
   permanência longa fica Verde no meio.
-- **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no
-  CLAUDE.md do painel). Até lá, o site mostra o P90. Quando o painel novo estiver no ar, dá para tirar `p90_min` de `kpi_docas` (não fazer antes).
+- **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): **no ar** em doca.rmtecho.com.br (conferido em 31/12/2026: os arquivos publicados são os
+  do `doca-8a313cf.zip`, a tela Indicadores lê `p80_min`, e as rotas respondem 200). Opcional, só com pedido: tirar `p90_min` de `kpi_docas`.
 - Relatórios semanais regerados em 26/12/2026 para terem `p80_min`; cópia dos antigos em `org.weekly_reports_backup_20261226` (fora da API). Na regeração,
   07-13/12 passou de 0 para 45 caminhões (o antigo foi gerado em 19/12, antes da troca D01→D05 do histórico) e 14-20/12 mudou pouco (mediana 48,5 → 49,9 min).
 - Fotos da permanência de 26/12 05:21-07:09 (D05): "última na vaga" e "saindo" são de 07:24, com a vaga vazia; o usuário decidiu deixar como estão.
