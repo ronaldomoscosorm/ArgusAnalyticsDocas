@@ -135,6 +135,12 @@ public sealed class StayPhotoRuntime : IDisposable
     /// <param name="Reference">Foto do caminhão parado, de antes da queda; nula sem uma foto confiável.</param>
     internal sealed record LiveGap(DateTime EmptySinceUtc, byte[]? Reference)
     {
+        /// <summary>
+        /// Foto do caminhão parado. Sem uma de antes da queda, passa a ser a foto em que o Claude viu o caminhão na vaga
+        /// (<see cref="PhotoAiVerdict.TruckInBay"/>).
+        /// </summary>
+        public byte[]? Reference { get; set; } = Reference;
+
         /// <summary>Uma foto confirmou o caminhão depois da última foto de saída: a próxima que não o mostrar é a dele saindo.</summary>
         public bool LeavingPending { get; set; }
 

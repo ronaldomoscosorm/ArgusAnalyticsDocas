@@ -654,6 +654,49 @@ public class StayPhotoTests
         Assert.False((await site.D01Async()).Occupied);
     }
 
+    /// <summary>
+    /// Com o Claude confirmando o caminhão, a conferência vai além dos 15 min (até 60 min). Na D05 em 30/12/2026, caixas na frente da cabine deixaram a
+    /// câmera 46 min sem detectar o caminhão parado (13:42:16 a 14:28:42), e a permanência foi cortada com saída falsa às 13:42:15.
+    /// </summary>
+    [Fact]
+    public async Task Claude_keeps_the_truck_beyond_fifteen_minutes_while_it_confirms_it()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.SameTruck, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        site.Camera.SnapshotTruckColor = Pink;                                   // caixas na frente: a imagem muda e o Claude confirma o caminhão
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(30));
+        Assert.True((await site.D01Async()).Occupied);                           // até a 1.0.41, livre depois de 15 min
+        await site.RunForAsync(TimeSpan.FromMinutes(31));
+        Assert.False((await site.D01Async()).Occupied);                          // o limite continua existindo
+    }
+
+    /// <summary>
+    /// Sem foto de referência do caminhão parado, a queda não era conferida e a doca liberava na tolerância. Agora o coletor pergunta ao Claude se há
+    /// caminhão na vaga: "caminhão na vaga" confirma e vira a referência; depois, "vaga vazia" libera a doca.
+    /// </summary>
+    [Fact]
+    public async Task Without_a_reference_Claude_is_asked_whether_a_truck_is_in_the_bay()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Ai.BayAnswer = new PhotoAiAnswer(PhotoAiVerdict.TruckInBay, "Caminhão parado na vaga.");
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);              // só uma foto antes da queda: não há referência
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        for (var i = 0; i < 30; i++)                                             // 5 min sem detecção, com o caminhão na foto
+        {
+            await site.RunForAsync(TimeSpan.FromSeconds(10));
+            Assert.True((await site.D01Async()).Occupied);
+        }
+        Assert.Equal(1, site.Ai.BayCalls);
+        Assert.Contains(await ProofsAsync(site), p => p.ByAi);
+
+        site.Camera.SnapshotTruckColor = EmptyBay;                               // o caminhão sai: comparado com a foto confirmada, o Claude vê a vaga vazia
+        await site.RunForAsync(TimeSpan.FromSeconds(60));
+        Assert.False((await site.D01Async()).Occupied);
+    }
+
     [Theory]
     [InlineData(PhotoAiVerdict.EmptyBay, 1)]
     [InlineData(PhotoAiVerdict.DifferentTruck, 1)]
@@ -763,6 +806,35 @@ public class StayPhotoTests
         await using (var scope = site.Db.Scope())                                 // a prova é da foto de antes do relance
             Assert.Contains(await scope.ServiceProvider.GetRequiredService<CollectorDbContext>().DockVacancyProofs.ToListAsync(), v => v.AtUtc <= left.AddSeconds(20));
         Assert.Equal(left, Assert.Single(await site.SetsAsync()).StayEndUtc);
+    }
+
+    /// <summary>
+    /// Troca rápida: o caminhão sai, o Claude vê a vaga vazia e outro entra antes da tolerância (60 s). A doca libera com a resposta, e são duas
+    /// permanências, cada uma com as suas fotos; a primeira tem a foto "Saindo". Até a 1.0.40 a tolerância juntava os dois, e a separação só vinha
+    /// no fim, pela comparação das fotos, que achou parecidos dois Scania da mesma empresa (D05 em 31/12/2026: 1486 saiu às 03:41:19, 816 entrou às
+    /// 03:42:09, uma permanência de 1 h 42 min).
+    /// </summary>
+    [Fact]
+    public async Task Claude_seeing_the_bay_empty_splits_a_quick_swap()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 0);              // 15 s sem detecção: o Claude vê a vaga vazia
+        await site.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await site.D01Async()).Occupied);                          // livre antes dos 60 s da tolerância
+        var arrived = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;                                   // outro caminhão, 50 s depois da saída
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(70), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        var sets = await site.SetsAsync();
+        Assert.Equal(2, sets.Count);
+        Assert.Equal((left, arrived), (sets[0].StayEndUtc, sets[1].StayStartUtc));
+        Assert.Contains(sets[0].Photos, p => p.Kind == StayPhotoKind.Leaving);
+        Assert.Contains(sets[1].Photos, p => p.Kind == StayPhotoKind.Arriving);
     }
 
     [Theory]

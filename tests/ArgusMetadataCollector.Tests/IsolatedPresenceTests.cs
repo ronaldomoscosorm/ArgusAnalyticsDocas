@@ -127,6 +127,43 @@ public class IsolatedPresenceTests
         Assert.Equal(new[] { ("23:03:39", "23:28:29"), ("23:31:00", "23:39:00") }, stays.Select(x => (Clock(x.StartUtc), Clock(x.EndUtc))).ToArray());
     }
 
+    /// <summary>
+    /// D05 em 31/12/2026: o Scania 1486 saiu às 03:41:19, o Claude viu a vaga vazia e o Scania 816 entrou às 03:42:09, 50 s depois. Com a tolerância de
+    /// 60 s, os dois ficavam numa permanência só (02:54:16 a 04:36:56). Com a vaga vista vazia, são duas, e ao vivo a doca libera com a resposta.
+    /// </summary>
+    [Fact]
+    public void Claude_seeing_the_bay_empty_ends_the_stay_before_the_next_truck()
+    {
+        var samples = Feed("04:40:00", ("02:54:16", 1), ("03:41:19", 0), ("03:42:09", 1), ("04:36:56", 0));
+        var parameters = On with { VacantGlanceSeconds = 15, VacancyEndsStay = true };
+        var vacancy = new[] { At("03:41:35") };
+        var stays = DockStayCalculator.Compute(1, "D05", samples, parameters, vacancies: vacancy).Stays;
+        Assert.Equal(new[] { ("02:54:16", "03:41:19"), ("03:42:09", "04:36:56") }, stays.Select(x => (Clock(x.StartUtc), Clock(x.EndUtc))).ToArray());
+        // Sem a resposta do Claude, ou com a opção desligada, continua uma só (como foi gravado).
+        Assert.Single(DockStayCalculator.Compute(1, "D05", samples, parameters).Stays);
+        Assert.Single(DockStayCalculator.Compute(1, "D05", samples, parameters with { VacancyEndsStay = false }, vacancies: vacancy).Stays);
+        // Uma foto de vaga vazia de antes da queda não corta nada.
+        Assert.Single(DockStayCalculator.Compute(1, "D05", samples, parameters, vacancies: new[] { At("03:00:00") }).Stays);
+
+        // Ao vivo: a doca libera com a resposta, sem esperar a tolerância.
+        var live = Feed("03:41:40", ("02:54:16", 1), ("03:41:19", 0));
+        var before = Assert.Single(DockStayCalculator.Compute(1, "D05", live, parameters, At("03:41:40")).Stays);
+        Assert.Equal(DockStayEnd.Open, before.End);
+        var after = Assert.Single(DockStayCalculator.Compute(1, "D05", live, parameters, At("03:41:40"), vacancies: vacancy).Stays);
+        Assert.Equal((DockStayEnd.Closed, "03:41:19"), (after.End, Clock(after.EndUtc)));
+    }
+
+    /// <summary>As confirmações por foto de antes da vaga vista vazia continuam valendo: a saída é a última delas.</summary>
+    [Fact]
+    public void Photo_confirmations_before_the_empty_bay_still_hold_the_truck()
+    {
+        var samples = Feed("05:00:00", ("03:00:00", 1), ("04:00:00", 0), ("04:01:30", 1), ("04:50:00", 0));
+        var parameters = On with { VacantGlanceSeconds = 15, VacancyEndsStay = true };
+        var stays = DockStayCalculator.Compute(1, "D05", samples, parameters, proofs: new[] { At("04:00:20"), At("04:00:45") },
+            vacancies: new[] { At("04:01:05") }).Stays;
+        Assert.Equal(new[] { ("03:00:00", "04:00:45"), ("04:01:30", "04:50:00") }, stays.Select(x => (Clock(x.StartUtc), Clock(x.EndUtc))).ToArray());
+    }
+
     /// <summary>Relances em sequência de um caminhão mal detectado continuam valendo: o conjunto é longo.</summary>
     [Fact]
     public void A_long_run_of_glimpses_is_still_a_truck()

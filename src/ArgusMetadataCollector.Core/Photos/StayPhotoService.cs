@@ -706,7 +706,11 @@ public class StayPhotoService : IStayPhotoService
     private async Task ConfirmPresenceAsync(DockPhotoSetting setting, StayPhotoSet open, StayPhotoRuntime.Tracking tracking, DateTime emptySince, DateTime now,
         CancellationToken cancellationToken)
     {
-        if (now - emptySince > TimeSpan.FromMinutes(Math.Max(1, _settings.LiveCheckMaxMinutes)))
+        // Com o Claude confirmando o caminhão nesta queda, a conferência vai além do limite comum: caixas ou uma empilhadeira na frente da cabine
+        // podem tapar o caminhão por muito tempo (D05 em 30/12/2026: 46 min sem detecção, de 13:42:16 a 14:28:42, e saída falsa às 13:42:15).
+        var maxMinutes = tracking.Gap is { AiConfirmedUtc: not null } confirmed && confirmed.EmptySinceUtc == emptySince && _settings.LiveCheckAiMaxMinutes > 0
+            ? Math.Max(_settings.LiveCheckAiMaxMinutes, _settings.LiveCheckMaxMinutes) : _settings.LiveCheckMaxMinutes;
+        if (now - emptySince > TimeSpan.FromMinutes(Math.Max(1, maxMinutes)))
             return;
         var region = await RegionAsync(setting.DockCode, cancellationToken);
         if (tracking.Gap is not { } gap || gap.EmptySinceUtc != emptySince)
@@ -720,9 +724,31 @@ public class StayPhotoService : IStayPhotoService
                 gap.Question = question;
         }
         await ReadAnswerAsync(setting, open, gap, cancellationToken);
-        if (gap.Released || gap.Reference is null
-            || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
+        if (gap.Released || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
             return;
+        if (gap.Reference is null)
+        {
+            // Sem foto confiável do caminhão parado de antes da queda, não há com o que comparar: pergunta ao Claude se há caminhão na vaga, numa foto
+            // só. "Caminhão na vaga" confirma e faz dessa foto a referência; "vaga vazia" encerra a queda. Até a 1.0.41 a queda não era conferida, e a
+            // doca liberava na tolerância (D05 em 30/12/2026, 13:42:16, com caixas na frente da cabine).
+            if (!setting.AiCheck || gap.AiClosed || gap.Question is not null || now - emptySince < TimeSpan.FromSeconds(15))
+                return;
+            gap.LastCheckUtc = now;
+            try
+            {
+                var photo = await (await ClientAsync(setting.CameraId, cancellationToken)).SnapshotAsync(_settings.Resolution, _settings.Compression, cancellationToken);
+                tracking.Failures = 0;
+                tracking.LastError = null;
+                tracking.NextAttemptUtc = null;
+                if (await AskBayAsync(photo, region, cancellationToken) is { } bay)
+                    gap.Question = (bay.Answer, photo, now, 0);
+            }
+            catch (StayPhotoException ex)
+            {
+                Fail(setting.DockCode, tracking, ex);
+            }
+            return;
+        }
         gap.LastCheckUtc = now;
         try
         {
@@ -794,6 +820,10 @@ public class StayPhotoService : IStayPhotoService
         switch (answer.Verdict)
         {
             case PhotoAiVerdict.SameTruck:
+            case PhotoAiVerdict.TruckInBay:
+                // "Caminhão na vaga" responde à pergunta feita sem referência: a foto confirmada passa a ser a referência da queda.
+                if (answer.Verdict == PhotoAiVerdict.TruckInBay)
+                    gap.Reference ??= question.Photo;
                 var renewed = gap.AiConfirmedUtc is not null;
                 gap.AiConfirmedUtc = question.AtUtc;
                 if (renewed)
@@ -812,7 +842,8 @@ public class StayPhotoService : IStayPhotoService
                 break;
             default:
                 // Vaga vazia ou outro caminhão: a foto analisada já não mostrava o caminhão. Encerra a conferência desta queda e apaga as confirmações
-                // gravadas desde ela; a doca libera na tolerância de sempre.
+                // gravadas desde ela. A prova de vaga vazia encerra a permanência no começo da queda (DockStays:VacancyEndsStay), e a doca libera
+                // sem esperar a tolerância.
                 gap.AiClosed = true;
                 gap.Released = true;
                 gap.LastConfirmed = null;
@@ -820,7 +851,8 @@ public class StayPhotoService : IStayPhotoService
                 var wrong = await _db.DockPresenceProofs.Where(p => p.DockCode == setting.DockCode && p.AtUtc >= question.AtUtc && p.AtUtc >= gap.EmptySinceUtc)
                     .ToListAsync(cancellationToken);
                 _db.DockPresenceProofs.RemoveRange(wrong);
-                // Prova de vaga vazia: os relances curtos seguintes (empilhadeira na vaga) deixam de esticar a permanência (D05 em 27/12/2026, 23:28:29).
+                // Prova de vaga vazia: os relances curtos seguintes (empilhadeira na vaga) deixam de esticar a permanência (D05 em 27/12/2026, 23:28:29),
+                // e o caminhão seguinte, mesmo antes da tolerância, é outra permanência (D05 em 31/12/2026, 03:41:19).
                 _db.DockVacancyProofs.Add(new DockVacancyProof { DockCode = setting.DockCode, AtUtc = question.AtUtc });
                 await _db.SaveChangesAsync(cancellationToken);
                 if (wrong.Count > 0)

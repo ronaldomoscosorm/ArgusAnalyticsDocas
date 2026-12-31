@@ -33,6 +33,12 @@ public class DockStaySettings
     /// <summary>Depois de o Claude dizer que a vaga está vazia, presenças até este tempo não contam como caminhão (padrão 15 s; 0 desliga).</summary>
     public int VacantGlanceSeconds { get; set; } = 15;
 
+    /// <summary>
+    /// "Vaga vazia" ou "outro caminhão" do Claude numa queda encerra a permanência no começo dela, mesmo que o caminhão seguinte chegue antes da
+    /// tolerância (padrão: ligado). Desligado, a resposta só tira os relances curtos seguintes (<see cref="VacantGlanceSeconds"/>).
+    /// </summary>
+    public bool VacancyEndsStay { get; set; } = true;
+
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
     public int MinimumDurationSeconds { get; set; } = 60;

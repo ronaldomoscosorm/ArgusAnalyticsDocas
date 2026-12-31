@@ -23,8 +23,12 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão 1.0.40** (PR 27, na `main`, tag `v1.0.40`, 30/12/2026): o Claude tira sozinho o começo de uma permanência sem caminhão na foto
-  (empilhadeira contada como caminhão antes de um vazio) e a paginação e o filtro "Mostrar" da tela Fotos voltam a funcionar. Pacotes gerados; ainda não instalada.
+- **Versão 1.0.41** (ramo `claude/project-thread-3dejxk`, 31/12/2026): "vaga vazia" do Claude numa queda encerra a permanência na hora, mesmo que o caminhão
+  seguinte entre antes da tolerância (troca rápida); conferência por foto até 60 min com o Claude confirmando o caminhão e, sem foto de referência, pergunta
+  ao Claude se há caminhão na vaga. PR 29. Falta gerar os pacotes no Mac e instalar.
+- **1.0.40** (PR 27, na `main`, tag `v1.0.40`, 30/12/2026): o Claude tira sozinho o começo de uma permanência sem caminhão na foto
+  (empilhadeira contada como caminhão antes de um vazio) e a paginação e o filtro "Mostrar" da tela Fotos voltam a funcionar. **Instalada no coletor de teste em
+  30/12/2026, 05:55** (log do dia).
 - **1.0.39** (PR 25, na `main`): a resposta do Claude vale mesmo se um relance começar outra queda antes de ela chegar. Instalada no coletor de teste em
   29/12/2026, 21:56 (log do dia).
 - **Versão instalada no coletor de teste antes da 1.0.39: 1.0.38** (28/12/2026, 07:43 no log; houve reinícios às 07:47 e 07:48; tag `v1.0.38`). O coletor ficou parado das 07:20:34
@@ -57,6 +61,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.39: a pergunta ao Claude continua valendo quando um relance começa outra queda antes da resposta.
     1.0.40: começo da permanência sem caminhão na foto (empilhadeira antes de um vazio) separado sozinho pelo Claude; paginação e filtro da tela Fotos
     corrigidos (o parâmetro `filter` da API fazia o ASP.NET procurar `filter.page`, `filter.dock`..., e tudo ficava no padrão: página 1 e todas as permanências).
+    1.0.41: "vaga vazia" ou "outro caminhão" do Claude numa queda encerra a permanência no começo da queda (`DockStays:VacancyEndsStay`, ligado);
+    conferência por foto até `Photos:LiveCheckAiMaxMinutes` (60) depois de o Claude confirmar o caminhão; sem referência, pergunta "há caminhão na vaga?".
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -104,6 +110,23 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   outra queda, e a "vaga vazia" só veio às 00:36:27, depois dos relances. Agora a pergunta pendente passa para a queda seguinte (até 5 min) e a prova fica no horário
   da foto analisada. Teste `Claude_answer_still_counts_after_a_glance_starts_another_gap` (falha na 1.0.38). O teste `A_glance_after_Claude_saw_the_bay_empty_does_not_extend_the_stay`
   pedia um relance de 4 s com `RunForAsync`, que anda de 10 em 10 s e não fazia nada: passou a usar `DockAsync`. Registro corrigido no Supabase (saída 00:35:16).
+- **Troca rápida (1.0.41)** (D05 em 30 e 31/12/2026, já com a 1.0.40): caminhão sai e outro entra com a vaga vazia por menos de 60 s. O Claude dizia "vaga vazia"
+  na queda, mas a prova só tirava relances curtos; o caminhão novo era juntado pela tolerância, e o sinalizador e o overlay seguiam contando. A separação só vinha
+  ao fechar a permanência (`CheckMomentsAsync`), e o primeiro caminhão ficava sem a foto "Saindo". Casos: 17:44:07/17:44:35, 21:16:11/21:16:56 e 01:35:21/01:36:05,
+  separados no fim. Em **31/12 03:41:19/03:42:09** (Scania 1486 → Scania 816, mesma empresa e cor) a nota local das fotos achou os dois parecidos e descartou a troca
+  sem perguntar ao Claude: ficou uma permanência de 02:54:16 a 04:36:56 (só a troca das 04:37 foi separada). Agora o `DockStayCalculator` não junta pela tolerância
+  uma queda que tem uma `DockVacancyProofs` dentro: a permanência termina no começo da queda (ou na última confirmação por foto antes da prova), e ao vivo a doca
+  libera com a resposta. Testes `Claude_seeing_the_bay_empty_ends_the_stay_before_the_next_truck`, `Photo_confirmations_before_the_empty_bay_still_hold_the_truck` e
+  `Claude_seeing_the_bay_empty_splits_a_quick_swap` (falha com a opção desligada). Se o caminhão novo entrar antes da resposta, as fotos tiradas nesse intervalo ficam
+  no conjunto do primeiro (fora da permanência dele) e o segundo pode ficar sem "Entrando". Os registros já gravados não mudam.
+- **Câmera sem ver o caminhão por 46 min** (D05 em 30/12/2026): caixas vermelhas na frente da cabine; saída falsa às 13:42:15 e a foto "Saindo" (13:42:25) com o
+  caminhão parado. O log não tem conferência nem pergunta ao Claude nessa queda: provavelmente sem foto de referência (`ParkedReferenceAsync` nula; não confirmado
+  no banco local). E a conferência ia só até 15 min. As fotos confirmam o mesmo Volvo Globetrotter cinza até 14:45:09. **1.0.41:** depois de um "mesmo caminhão" (ou
+  "caminhão na vaga") do Claude na queda, a conferência vai até `Photos:LiveCheckAiMaxMinutes` (60 min); sem referência, com o Claude ligado, o coletor pergunta
+  com uma foto só se há caminhão na vaga (`CheckBayAsync`, depois de 15 s sem detecção): `TruckInBay` confirma e vira a referência da queda, "vaga vazia" encerra.
+  Testes `Claude_keeps_the_truck_beyond_fifteen_minutes_while_it_confirms_it` e `Without_a_reference_Claude_is_asked_whether_a_truck_is_in_the_bay` (falham sem a
+  mudança). Pode aumentar as consultas ao Claude (limite de 200 por dia). Registro corrigido no Supabase em 31/12/2026 com duas linhas `join` em
+  `argus.stay_decisions` (partes de 14:28:41 e 14:33:05): o painel mostra 13:21:10-14:45:09; as fotos de saída continuam as das 13:42.
 - Dados corrigidos em 28/12/2026: apagadas as 5 linhas contidas de 27/12 em `argus.dock_stays` (cópia em `org.dock_stays_backup_20261228`). Há outras 205 linhas
   contidas em outra da mesma doca, de 11 a 21/12, provavelmente do mesmo defeito; o painel já as junta. Não foram mexidas.
 
@@ -435,11 +458,14 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
 
-## Pendências (atualizado em 30/12/2026)
+## Pendências (atualizado em 31/12/2026)
 
-- **Coletor 1.0.40:** instalar no coletor de teste `publish/ArgusMetadataCollector-1.0.40-atualizacao.zip` (sem migração nova; a 1.0.39 já está instalada). Instalar fora dos horários com
-  caminhão na doca: com o coletor parado, a permanência fica "Interrompida". Depois, procurar no log "o Claude respondeu ... sobre a foto" e conferir se as
-  separações automáticas do começo eram mesmo empilhadeira.
+- **Coletor 1.0.41:** juntar o PR à `main`, gerar `publish/ArgusMetadataCollector-1.0.41-atualizacao.zip` no Mac (sem migração nova) e instalar fora dos horários com
+  caminhão na doca. Depois, conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
+- 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
+  vazio tinha sido descartado). 30/12 13:21-14:45 juntado por SQL no mesmo dia (duas linhas `join`).
+- **Coletor 1.0.40 (instalado em 30/12/2026, 05:55):** procurar no log "o Claude respondeu ... sobre a foto" e conferir se as separações automáticas do começo eram
+  mesmo empilhadeira.
 - **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
   permanência longa fica Verde no meio.
 - **Painel com o P80** (`dockside-yard-radar` PR 2, commit `8a313cf`): instalar `~/Projects/dockside-yard-radar/dist/doca-8a313cf.zip` no servidor (comandos no

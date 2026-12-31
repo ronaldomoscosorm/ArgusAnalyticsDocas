@@ -63,6 +63,12 @@ public class StayPhotoSettings
     /// <summary>Conferência ao vivo: tempo máximo sem detecção em que as fotos mantêm a doca ocupada (padrão 15 min; a maior perda medida foi de 7 min 36 s).</summary>
     public int LiveCheckMaxMinutes { get; set; } = 15;
 
+    /// <summary>
+    /// Conferência ao vivo: tempo máximo sem detecção depois de o Claude confirmar o caminhão na queda (padrão 60 min; 0 usa <see cref="LiveCheckMaxMinutes"/>).
+    /// Na D05 em 30/12/2026, caixas na frente da cabine deixaram a câmera 46 min sem detectar o caminhão parado.
+    /// </summary>
+    public int LiveCheckAiMaxMinutes { get; set; } = 60;
+
     /// <summary>Modelo do Claude consultado nas dúvidas. A chave fica cifrada no banco local, pela tela Fotos.</summary>
     public string AiModel { get; set; } = "claude-opus-5-6";
 
