@@ -654,6 +654,49 @@ public class StayPhotoTests
         Assert.False((await site.D01Async()).Occupied);
     }
 
+    /// <summary>
+    /// Com o Claude confirmando o caminhão, a conferência vai além dos 15 min (até 60 min). Na D05 em 30/12/2026, caixas na frente da cabine deixaram a
+    /// câmera 46 min sem detectar o caminhão parado (13:42:16 a 14:28:42), e a permanência foi cortada com saída falsa às 13:42:15.
+    /// </summary>
+    [Fact]
+    public async Task Claude_keeps_the_truck_beyond_fifteen_minutes_while_it_confirms_it()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.SameTruck, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        site.Camera.SnapshotTruckColor = Pink;                                   // caixas na frente: a imagem muda e o Claude confirma o caminhão
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        await site.RunForAsync(TimeSpan.FromMinutes(30));
+        Assert.True((await site.D01Async()).Occupied);                           // até a 1.0.41, livre depois de 15 min
+        await site.RunForAsync(TimeSpan.FromMinutes(31));
+        Assert.False((await site.D01Async()).Occupied);                          // o limite continua existindo
+    }
+
+    /// <summary>
+    /// Sem foto de referência do caminhão parado, a queda não era conferida e a doca liberava na tolerância. Agora o coletor pergunta ao Claude se há
+    /// caminhão na vaga: "caminhão na vaga" confirma e vira a referência; depois, "vaga vazia" libera a doca.
+    /// </summary>
+    [Fact]
+    public async Task Without_a_reference_Claude_is_asked_whether_a_truck_is_in_the_bay()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Ai.BayAnswer = new PhotoAiAnswer(PhotoAiVerdict.TruckInBay, "Caminhão parado na vaga.");
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 1);              // só uma foto antes da queda: não há referência
+        await site.RunForAsync(TimeSpan.FromSeconds(10), total: 0);
+        for (var i = 0; i < 30; i++)                                             // 5 min sem detecção, com o caminhão na foto
+        {
+            await site.RunForAsync(TimeSpan.FromSeconds(10));
+            Assert.True((await site.D01Async()).Occupied);
+        }
+        Assert.Equal(1, site.Ai.BayCalls);
+        Assert.Contains(await ProofsAsync(site), p => p.ByAi);
+
+        site.Camera.SnapshotTruckColor = EmptyBay;                               // o caminhão sai: comparado com a foto confirmada, o Claude vê a vaga vazia
+        await site.RunForAsync(TimeSpan.FromSeconds(60));
+        Assert.False((await site.D01Async()).Occupied);
+    }
+
     [Theory]
     [InlineData(PhotoAiVerdict.EmptyBay, 1)]
     [InlineData(PhotoAiVerdict.DifferentTruck, 1)]

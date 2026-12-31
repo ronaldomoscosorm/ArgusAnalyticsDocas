@@ -24,7 +24,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 ## Ambiente
 
 - **Versão 1.0.41** (ramo `claude/project-thread-3dejxk`, 31/12/2026): "vaga vazia" do Claude numa queda encerra a permanência na hora, mesmo que o caminhão
-  seguinte entre antes da tolerância (troca rápida). Falta gerar os pacotes no Mac e instalar.
+  seguinte entre antes da tolerância (troca rápida); conferência por foto até 60 min com o Claude confirmando o caminhão e, sem foto de referência, pergunta
+  ao Claude se há caminhão na vaga. PR 29. Falta gerar os pacotes no Mac e instalar.
 - **1.0.40** (PR 27, na `main`, tag `v1.0.40`, 30/12/2026): o Claude tira sozinho o começo de uma permanência sem caminhão na foto
   (empilhadeira contada como caminhão antes de um vazio) e a paginação e o filtro "Mostrar" da tela Fotos voltam a funcionar. **Instalada no coletor de teste em
   30/12/2026, 05:55** (log do dia).
@@ -60,7 +61,8 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     1.0.39: a pergunta ao Claude continua valendo quando um relance começa outra queda antes da resposta.
     1.0.40: começo da permanência sem caminhão na foto (empilhadeira antes de um vazio) separado sozinho pelo Claude; paginação e filtro da tela Fotos
     corrigidos (o parâmetro `filter` da API fazia o ASP.NET procurar `filter.page`, `filter.dock`..., e tudo ficava no padrão: página 1 e todas as permanências).
-    1.0.41: "vaga vazia" ou "outro caminhão" do Claude numa queda encerra a permanência no começo da queda (`DockStays:VacancyEndsStay`, ligado).
+    1.0.41: "vaga vazia" ou "outro caminhão" do Claude numa queda encerra a permanência no começo da queda (`DockStays:VacancyEndsStay`, ligado);
+    conferência por foto até `Photos:LiveCheckAiMaxMinutes` (60) depois de o Claude confirmar o caminhão; sem referência, pergunta "há caminhão na vaga?".
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -118,8 +120,13 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   `Claude_seeing_the_bay_empty_splits_a_quick_swap` (falha com a opção desligada). Se o caminhão novo entrar antes da resposta, as fotos tiradas nesse intervalo ficam
   no conjunto do primeiro (fora da permanência dele) e o segundo pode ficar sem "Entrando". Os registros já gravados não mudam.
 - **Câmera sem ver o caminhão por 46 min** (D05 em 30/12/2026): caixas vermelhas na frente da cabine; saída falsa às 13:42:15 e a foto "Saindo" (13:42:25) com o
-  caminhão parado. A conferência por foto não rodou nessa queda (sem referência) e vai só até 15 min. Pelas respostas do Claude, o mesmo Volvo cinza ficou até
-  14:45:09. Não corrigido nem nos dados.
+  caminhão parado. O log não tem conferência nem pergunta ao Claude nessa queda: provavelmente sem foto de referência (`ParkedReferenceAsync` nula; não confirmado
+  no banco local). E a conferência ia só até 15 min. As fotos confirmam o mesmo Volvo Globetrotter cinza até 14:45:09. **1.0.41:** depois de um "mesmo caminhão" (ou
+  "caminhão na vaga") do Claude na queda, a conferência vai até `Photos:LiveCheckAiMaxMinutes` (60 min); sem referência, com o Claude ligado, o coletor pergunta
+  com uma foto só se há caminhão na vaga (`CheckBayAsync`, depois de 15 s sem detecção): `TruckInBay` confirma e vira a referência da queda, "vaga vazia" encerra.
+  Testes `Claude_keeps_the_truck_beyond_fifteen_minutes_while_it_confirms_it` e `Without_a_reference_Claude_is_asked_whether_a_truck_is_in_the_bay` (falham sem a
+  mudança). Pode aumentar as consultas ao Claude (limite de 200 por dia). Registro corrigido no Supabase em 31/12/2026 com duas linhas `join` em
+  `argus.stay_decisions` (partes de 14:28:41 e 14:33:05): o painel mostra 13:21:10-14:45:09; as fotos de saída continuam as das 13:42.
 - Dados corrigidos em 28/12/2026: apagadas as 5 linhas contidas de 27/12 em `argus.dock_stays` (cópia em `org.dock_stays_backup_20261228`). Há outras 205 linhas
   contidas em outra da mesma doca, de 11 a 21/12, provavelmente do mesmo defeito; o painel já as junta. Não foram mexidas.
 
@@ -456,7 +463,7 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Coletor 1.0.41:** juntar o PR à `main`, gerar `publish/ArgusMetadataCollector-1.0.41-atualizacao.zip` no Mac (sem migração nova) e instalar fora dos horários com
   caminhão na doca. Depois, conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
 - 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
-  vazio tinha sido descartado). Sem correção: 30/12 13:21-14:45 (mesmo caminhão em 13:21:10-13:42:15, 14:28:42-14:30:45 e 14:33:05-14:45:09).
+  vazio tinha sido descartado). 30/12 13:21-14:45 juntado por SQL no mesmo dia (duas linhas `join`).
 - **Coletor 1.0.40 (instalado em 30/12/2026, 05:55):** procurar no log "o Claude respondeu ... sobre a foto" e conferir se as separações automáticas do começo eram
   mesmo empilhadeira.
 - **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
