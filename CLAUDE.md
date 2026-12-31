@@ -503,8 +503,11 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 - **Coletor 1.0.42 (instalado em 31/12/2026, ~08:55):** normalizado (conferido no Supabase às 11:00): depois do caminhão das 08:03:38-09:01:21, as permanências
   da D05 seguem normais (09:12:59-10:07:33, 54,6 min; 10:12:07 em andamento, 14 quedas absorvidas), sem entrada incerta, e os cinco cenários voltaram a mandar a
-  contagem. Ainda falta procurar no log "limite ativo = vaga vazia" (sentido aprendido do cenário 1) e, nas próximas quedas
-  com o Claude, "foto de referência da permanência". Acompanhar se o limite cria presenças curtas falsas quando a câmera oscila (caso de 07:55 a 07:56).
+  contagem. **Log conferido (08:55 a 11:46):** "Câmera 1, cenário 1: limite ativo = vaga vazia (634 mudança(s) do limite em 3 dias)" logo ao iniciar e a cada
+  hora; "foto de referência da permanência ... TruckInBay" uma vez por permanência (08:03:38 e 09:12:59). Na de 10:12:07 a queda das 11:39:27 não tinha
+  referência: o coletor perguntou sobre a foto atual (no log, "nota 0.00"), o Claude ficou em dúvida e depois disse "vaga livre", e a doca liberou. Trocas
+  certas às 10:07:33 e 11:39:27 (sinalizador Verde depois do "vaga livre"). O único erro (08:54:45, banco local) foi na parada para a instalação. Continuar
+  acompanhando se o limite cria presenças curtas falsas quando a câmera oscila (caso de 07:55 a 07:56; nenhum outro até 11:46).
 - **Coletor 1.0.41 (instalado em 31/12/2026, 07:48):** conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
 - 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
   vazio tinha sido descartado). 30/12 13:21-14:45 juntado por SQL no mesmo dia (duas linhas `join`).
