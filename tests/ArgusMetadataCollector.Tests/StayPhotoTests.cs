@@ -765,6 +765,35 @@ public class StayPhotoTests
         Assert.Equal(left, Assert.Single(await site.SetsAsync()).StayEndUtc);
     }
 
+    /// <summary>
+    /// Troca rápida: o caminhão sai, o Claude vê a vaga vazia e outro entra antes da tolerância (60 s). A doca libera com a resposta, e são duas
+    /// permanências, cada uma com as suas fotos; a primeira tem a foto "Saindo". Até a 1.0.40 a tolerância juntava os dois, e a separação só vinha
+    /// no fim, pela comparação das fotos, que achou parecidos dois Scania da mesma empresa (D05 em 31/12/2026: 1486 saiu às 03:41:19, 816 entrou às
+    /// 03:42:09, uma permanência de 1 h 42 min).
+    /// </summary>
+    [Fact]
+    public async Task Claude_seeing_the_bay_empty_splits_a_quick_swap()
+    {
+        await using var site = await StartWithAiAsync(PhotoAiVerdict.EmptyBay, liveCheck: true);
+        site.Camera.SnapshotTruckColor = White;
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        var left = site.Time.Now;
+        site.Camera.SnapshotTruckColor = EmptyBay;
+        await site.RunForAsync(TimeSpan.FromSeconds(40), total: 0);              // 15 s sem detecção: o Claude vê a vaga vazia
+        await site.RunForAsync(TimeSpan.FromSeconds(10));
+        Assert.False((await site.D01Async()).Occupied);                          // livre antes dos 60 s da tolerância
+        var arrived = site.Time.Now;
+        site.Camera.SnapshotTruckColor = Pink;                                   // outro caminhão, 50 s depois da saída
+        await site.RunForAsync(TimeSpan.FromMinutes(3), total: 1);
+        await site.RunForAsync(TimeSpan.FromSeconds(70), total: 0);
+        await site.RunForAsync(TimeSpan.FromSeconds(30));
+        var sets = await site.SetsAsync();
+        Assert.Equal(2, sets.Count);
+        Assert.Equal((left, arrived), (sets[0].StayEndUtc, sets[1].StayStartUtc));
+        Assert.Contains(sets[0].Photos, p => p.Kind == StayPhotoKind.Leaving);
+        Assert.Contains(sets[1].Photos, p => p.Kind == StayPhotoKind.Arriving);
+    }
+
     [Theory]
     [InlineData(PhotoAiVerdict.SameTruck, true, StayDecision.Joined)]
     [InlineData(PhotoAiVerdict.SameTruck, false, StayDecision.None)]

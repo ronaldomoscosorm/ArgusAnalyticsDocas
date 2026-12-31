@@ -55,7 +55,7 @@ public class DockStayService : IDockStayService
         var parameters = new DockStayParameters(tolerance, minimum, _settings.MaxSilenceSeconds, _settings.CountItemName,
             (_settings.Levels.Length > 0 ? _settings.Levels : DockStaySettings.DefaultLevels).OrderBy(l => l.FromSeconds).ToList(),
             _settings.IsolatedMaxSeconds, _settings.IsolatedGapSeconds, _settings.IsolatedClusterSeconds, _settings.ProofReachSeconds,
-            _settings.VacantGlanceSeconds);
+            _settings.VacantGlanceSeconds, _settings.VacancyEndsStay);
         var dockFilter = string.IsNullOrWhiteSpace(query.DockCode) ? null : query.DockCode.Trim();
 
         var summaries = new List<DockStaySummary>();

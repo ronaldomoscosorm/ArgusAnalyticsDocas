@@ -812,7 +812,8 @@ public class StayPhotoService : IStayPhotoService
                 break;
             default:
                 // Vaga vazia ou outro caminhão: a foto analisada já não mostrava o caminhão. Encerra a conferência desta queda e apaga as confirmações
-                // gravadas desde ela; a doca libera na tolerância de sempre.
+                // gravadas desde ela. A prova de vaga vazia encerra a permanência no começo da queda (DockStays:VacancyEndsStay), e a doca libera
+                // sem esperar a tolerância.
                 gap.AiClosed = true;
                 gap.Released = true;
                 gap.LastConfirmed = null;
@@ -820,7 +821,8 @@ public class StayPhotoService : IStayPhotoService
                 var wrong = await _db.DockPresenceProofs.Where(p => p.DockCode == setting.DockCode && p.AtUtc >= question.AtUtc && p.AtUtc >= gap.EmptySinceUtc)
                     .ToListAsync(cancellationToken);
                 _db.DockPresenceProofs.RemoveRange(wrong);
-                // Prova de vaga vazia: os relances curtos seguintes (empilhadeira na vaga) deixam de esticar a permanência (D05 em 27/12/2026, 23:28:29).
+                // Prova de vaga vazia: os relances curtos seguintes (empilhadeira na vaga) deixam de esticar a permanência (D05 em 27/12/2026, 23:28:29),
+                // e o caminhão seguinte, mesmo antes da tolerância, é outra permanência (D05 em 31/12/2026, 03:41:19).
                 _db.DockVacancyProofs.Add(new DockVacancyProof { DockCode = setting.DockCode, AtUtc = question.AtUtc });
                 await _db.SaveChangesAsync(cancellationToken);
                 if (wrong.Count > 0)

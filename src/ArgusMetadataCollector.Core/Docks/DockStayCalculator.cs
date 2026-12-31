@@ -14,9 +14,11 @@ public readonly record struct DockSample(DateTime TimeUtc, string ScenarioKey, i
 /// <param name="IsolatedClusterSeconds">Relances próximos cujo conjunto dura até isto contam como um só; 0 avalia cada relance sozinho.</param>
 /// <param name="ProofReachSeconds">Quanto tempo uma foto que confirma o caminhão mantém a doca ocupada depois da tolerância.</param>
 /// <param name="VacantGlanceSeconds">Depois de uma foto de vaga vazia confirmada pelo Claude, presenças até este tempo não contam; 0 desliga.</param>
+/// <param name="VacancyEndsStay">Uma foto de vaga vazia confirmada pelo Claude numa queda encerra a permanência no começo da queda, sem esperar a
+/// tolerância e sem juntar o caminhão seguinte.</param>
 public sealed record DockStayParameters(int GapToleranceSeconds, int MinimumDurationSeconds, int MaxSilenceSeconds,
     string CountItemName, IReadOnlyList<DockStayLevel> Levels, int IsolatedMaxSeconds = 0, int IsolatedGapSeconds = 0,
-    int IsolatedClusterSeconds = 0, int ProofReachSeconds = 30, int VacantGlanceSeconds = 0);
+    int IsolatedClusterSeconds = 0, int ProofReachSeconds = 30, int VacantGlanceSeconds = 0, bool VacancyEndsStay = false);
 
 /// <summary>Como a permanência terminou.</summary>
 public enum DockStayEnd
@@ -71,6 +73,12 @@ public static class DockStayCalculator
     /// <see cref="DockStayParameters.ProofReachSeconds"/>, e não pela tolerância inteira: assim o caminhão seguinte, que pode entrar 63 s
     /// depois da saída (D05, 23/12/2026 04:17), não é juntado ao que acabou de sair. A saída passa a ser a última confirmação.
     /// </para>
+    /// <para>
+    /// <c>vacancies</c>: instantes de fotos em que o Claude viu a vaga vazia (ou outro caminhão) durante uma queda. Com
+    /// <see cref="DockStayParameters.VacancyEndsStay"/>, a queda que contém uma delas encerra a permanência no começo dela: o caminhão já tinha
+    /// saído, e o seguinte, mesmo chegando antes da tolerância, é outra permanência (D05 em 31/12/2026: o Scania 1486 saiu às 03:41:19, o Claude
+    /// viu a vaga vazia e o 816 entrou às 03:42:09; os dois ficaram numa permanência só, de 1 h 42 min). Ao vivo, a doca libera com a resposta.
+    /// </para>
     /// </remarks>
     public static DockStayResult Compute(int cameraId, string dockCode, IEnumerable<DockSample> samples, DockStayParameters parameters,
         DateTime? asOfUtc = null, IReadOnlyList<DateTime>? proofs = null, IReadOnlyList<DateTime>? vacancies = null)
@@ -84,6 +92,7 @@ public static class DockStayCalculator
         var maxSilence = TimeSpan.FromSeconds(parameters.MaxSilenceSeconds);
         var reach = TimeSpan.FromSeconds(Math.Max(0, parameters.ProofReachSeconds));
         var confirmed = proofs is { Count: > 0 } ? proofs.Order().ToList() : new List<DateTime>();
+        var seenEmpty = parameters.VacancyEndsStay && vacancies is { Count: > 0 } ? vacancies.Order().ToList() : new List<DateTime>();
         var stays = new List<DockStay>();
         var discarded = 0;
         var counts = new Dictionary<string, int>();
@@ -106,8 +115,22 @@ public static class DockStayCalculator
             return held;
         }
 
+        // Primeira foto de vaga vazia do Claude dentro da queda; nula se não houver.
+        DateTime? SeenEmpty(DateTime emptySince, DateTime until)
+        {
+            foreach (var vacancy in seenEmpty)
+                if (vacancy > emptySince)
+                    return vacancy <= until ? vacancy : null;
+            return null;
+        }
+
         bool Bridged(DateTime emptySince, DateTime until) =>
-            until - emptySince <= tolerance || (HeldUntil(emptySince, until) is var held && held > emptySince && until - held <= reach);
+            SeenEmpty(emptySince, until) is null
+            && (until - emptySince <= tolerance || (HeldUntil(emptySince, until) is var held && held > emptySince && until - held <= reach));
+
+        // Fim da permanência numa queda: até a vaga vista vazia, as confirmações por foto ainda valem.
+        DateTime EndOf(DateTime emptySince, DateTime until) =>
+            HeldUntil(emptySince, SeenEmpty(emptySince, until) is { } vacancy && vacancy < until ? vacancy : until);
 
         void Finish(DockStayEnd end, DateTime endUtc)
         {
@@ -129,7 +152,7 @@ public static class DockStayCalculator
             {
                 if (current is not null)
                     Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed,
-                        current.EmptySince is { } empty ? HeldUntil(empty, previous) : previous);
+                        current.EmptySince is { } empty ? EndOf(empty, previous) : previous);
                 counts.Clear();
                 stateUnknown = true;
             }
@@ -152,7 +175,7 @@ public static class DockStayCalculator
                 else
                 {
                     if (current?.EmptySince is { } end)
-                        Finish(DockStayEnd.Closed, HeldUntil(end, s.TimeUtc));
+                        Finish(DockStayEnd.Closed, EndOf(end, s.TimeUtc));
                     current = new Pending(s.TimeUtc, stateUnknown);
                 }
             }
@@ -167,16 +190,16 @@ public static class DockStayCalculator
         {
             if (now - last!.Value > maxSilence)
                 Finish(current.EmptySince is null ? DockStayEnd.Interrupted : DockStayEnd.Closed,
-                    current.EmptySince is { } empty ? HeldUntil(empty, last.Value) : last.Value);
+                    current.EmptySince is { } empty ? EndOf(empty, last.Value) : last.Value);
             else if (current.EmptySince is { } emptySince && !Bridged(emptySince, now))
-                Finish(DockStayEnd.Closed, HeldUntil(emptySince, now));
+                Finish(DockStayEnd.Closed, EndOf(emptySince, now));
             else
                 Finish(DockStayEnd.Open, now);
         }
         else if (current is not null)
         {
             Finish(current.EmptySince is null ? DockStayEnd.Open : DockStayEnd.Closed,
-                current.EmptySince is { } empty ? HeldUntil(empty, last!.Value) : last!.Value);
+                current.EmptySince is { } empty ? EndOf(empty, last!.Value) : last!.Value);
         }
 
         return new DockStayResult(stays, discarded);
