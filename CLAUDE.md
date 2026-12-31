@@ -188,6 +188,7 @@ Scripts em `docs/`, cada um com o seu `-desfazer.sql`. Situação conferida em 1
 | `indicadores-diarios.sql` | `indicadores_diarios` e `indicadores_diarios_site`: permanências, média e ocupação por dia, para os gráficos históricos de Indicadores. Só funções novas de leitura | **Aplicado** (conferido em 26/12/2026) |
 | `indicadores-p80.sql` | `kpi_docas` e `kpi_docas_site` ganham `p80_min` (80% dos caminhões saem em até esse tempo), mostrado no painel no lugar do P90. `p90_min` ficou na função até 31/12/2026 (ver a linha seguinte) | **Aplicado** em 26/12/2026 |
 | `indicadores-sem-p90.sql` | Retira `p90_min` de `kpi_docas` e `kpi_docas_site` (o painel com o P80 já estava no ar). Desfazer: rodar de novo `indicadores-p80.sql` | **Aplicado** em 31/12/2026 |
+| `recalculo-uniforme.sql` | Recalcula as permanências de uma doca dos eventos brutos, com regra única, para comparar dias (análise de eficiência de 31/12/2026). Só leitura | Consulta, nada a aplicar |
 | `curtas-nao-caminhao.sql` | Atualiza só `v_dock_stays`: abaixo do mínimo é `suspect` enquanto está na doca e vira `not_truck` ao terminar; `reviewed` diz se uma pessoa decidiu. Já incluído em `permanencias-suspeitas.sql` | **Aplicado** em 14/12/2026 |
 
 - Com `permanencias-suspeitas.sql` aplicado, **não rode de novo** `indicadores-eficiencia.sql` nem `separacao-clientes-sites.sql`.
@@ -498,6 +499,25 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 - **Limitação:** hora com o coletor desligado conta como doca livre.
 - **Frontend:** página `/indicadores` criada no Lovable (commit f155b55), texto em `docs/lovable-indicadores.md`.
   O frontend **não calcula** os indicadores: só exibe o que as RPCs devolvem.
+
+## Análise de eficiência da D05 (11 a 31/12/2026)
+
+- Pedido do usuário (31/12/2026): relatório no padrão R&M (skill `rm-documentacao`), "Análise de Eficiência da Doca D05", 15 páginas. O `.docx` tem dados da
+  operação do cliente e **fica fora do Git** (entregue ao usuário; guardar em `privado/` se for o caso). Revisado com os comentários do Henrique Moscoso (média
+  explícita, seção sobre a demanda de fim de ano, título nos eixos dos gráficos).
+- **Recálculo uniforme** (`docs/recalculo-uniforme.sql`, só leitura): todas as permanências desde 11/12 recalculadas dos eventos brutos com a mesma regra (60 s de
+  tolerância, 120 s de silêncio, relance < 3 s, mínimo 60 s; caminhão ≥ 10 min). Bate exatamente com a série oficial de 17 a 21/12. Diferenças: 12–16/12 (oficial
+  com 30 s) e 22–30/12 (oficial com foto, Claude e correções manuais).
+- **Resultados (12 a 30/12, 346 caminhões):** fases 12–16/12, 17–22/12 e 23–30/12. Média de caminhões por dia estável (18,2; 18,8; 17,8); P80 93,6 → 69,8 → 55,6 min;
+  acima de 56 min 42% → 42% → 20%; ocupação 82% → 71% → 53%; intervalo entre caminhões 5,3 → 9,1 → 14,4 min.
+- **Demanda de fim de ano:** separando a fase 3, os dias normais (23 e 27–30/12) tiveram 19,8 caminhões por dia, mediana 36,1 min, P80 52 min e 14% acima de 56 min;
+  os feriados (24–26/12), 14,3 por dia e intervalo de 30 min. A demanda menor explica o intervalo maior, não a queda das permanências. A noite esvaziou (50% → 39%
+  das entradas). Turmas: A mais longa de dia, C mais curta à noite (o Henrique chegou ao mesmo resultado com código próprio).
+- **Limitações:** 19 dias, sem dados anteriores ao coletor, sem carga por caminhão (permanência curta pode ser menos carga), sem registro de fila, uma doca só.
+- O gerador de gráficos da skill não tem título nos eixos: foi acrescentado numa cópia local (`eixoX`, `eixoY` em `graficos.js`), só para este relatório. Vale
+  levar isso para a skill se outros relatórios precisarem.
+- Próximos passos sugeridos no relatório: repetir em janeiro com a mesma regra, cruzar com a carga, registrar a chegada na portaria, olhar a troca de turno
+  (entradas das 05 h e 07 h concentram horas acima do limite) e tornar o recálculo uma consulta fixa no Supabase (oferecido, sem resposta).
 
 ## Pendências (atualizado em 31/12/2026)
 
