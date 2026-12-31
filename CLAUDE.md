@@ -455,8 +455,8 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 - **Coletor 1.0.41:** juntar o PR à `main`, gerar `publish/ArgusMetadataCollector-1.0.41-atualizacao.zip` no Mac (sem migração nova) e instalar fora dos horários com
   caminhão na doca. Depois, conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
-- Registros sem correção no Supabase: 31/12 02:54:16-04:36:56 (usar **Separar** no vazio 03:41:19-03:42:09) e 30/12 13:21-14:45 (mesmo caminhão em 13:21:10-13:42:15,
-  14:28:42-14:30:45 e 14:33:05-14:45:09).
+- 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
+  vazio tinha sido descartado). Sem correção: 30/12 13:21-14:45 (mesmo caminhão em 13:21:10-13:42:15, 14:28:42-14:30:45 e 14:33:05-14:45:09).
 - **Coletor 1.0.40 (instalado em 30/12/2026, 05:55):** procurar no log "o Claude respondeu ... sobre a foto" e conferir se as separações automáticas do começo eram
   mesmo empilhadeira.
 - **Coletor 1.0.39 (instalado em 29/12/2026):** conferir nas próximas saídas se as fotos "Parado, no fim" e "Saindo" mostram o caminhão e se nenhuma
