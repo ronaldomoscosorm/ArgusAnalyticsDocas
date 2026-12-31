@@ -23,9 +23,11 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
 
 ## Ambiente
 
-- **Versão 1.0.41** (ramo `claude/project-thread-3dejxk`, 31/12/2026): "vaga vazia" do Claude numa queda encerra a permanência na hora, mesmo que o caminhão
+- **Versão em preparo: 1.0.42** (31/12/2026, ramo `claude/limite-cenario-1042`): a contagem do cenário é conferida com o limite (`Threshold`) do mesmo cenário
+  (contagem parada e reconexão do coletor), e, com o Claude ligado, a foto de referência da conferência por foto precisa mostrar um caminhão para ele. Ainda não instalada.
+- **Versão 1.0.41** (PR 29, tag `v1.0.41`, **instalada no coletor de teste em 31/12/2026, 07:48**): "vaga vazia" do Claude numa queda encerra a permanência na hora, mesmo que o caminhão
   seguinte entre antes da tolerância (troca rápida); conferência por foto até 60 min com o Claude confirmando o caminhão e, sem foto de referência, pergunta
-  ao Claude se há caminhão na vaga. PR 29, na `main` (31/12/2026, 07:04), ainda sem tag. Falta gerar os pacotes no Mac e instalar.
+  ao Claude se há caminhão na vaga.
 - **1.0.40** (PR 27, na `main`, tag `v1.0.40`, 30/12/2026): o Claude tira sozinho o começo de uma permanência sem caminhão na foto
   (empilhadeira contada como caminhão antes de um vazio) e a paginação e o filtro "Mostrar" da tela Fotos voltam a funcionar. **Instalada no coletor de teste em
   30/12/2026, 05:55** (log do dia).
@@ -33,7 +35,7 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   29/12/2026, 21:56 (log do dia).
 - **Versão instalada no coletor de teste antes da 1.0.39: 1.0.38** (28/12/2026, 07:43 no log; houve reinícios às 07:47 e 07:48; tag `v1.0.38`). O coletor ficou parado das 07:20:34
   às 07:31:52, com caminhão na vaga: a permanência 06:59:33-07:20:20 ficou "Interrompida" (saída desconhecida).
-- A `main` tem até a 1.0.41 (PR 29, 31/12/2026). Tags: `v1.0.34` e de `v1.0.36` a `v1.0.40` (falta a `v1.0.41`).
+- A `main` tem até a 1.0.41 (PR 29, 31/12/2026). Tags: `v1.0.34` e de `v1.0.36` a `v1.0.41`.
 - **1.0.34** (instalada em 23/12/2026, ramo `claude/separar-caminhoes-1034`, que parte da 1.0.33): separa dois caminhões gravados como uma permanência.
 - **Versão anterior: 1.0.33** (23/12/2026, ramo `claude/fotos-saida-1033`, que parte da 1.0.32, ramo `claude/fotos-supabase-1031`, esta da 1.0.30, ramo `claude/foto-ao-vivo-1030`, e esta da 1.0.29, ramo `claude/ja-estava-1029`). A 1.0.28 está na `main` (tag `v1.0.28`); a 1.0.33 está instalada no coletor de teste desde 23/12/2026.
   - 1.0.18: sinalizadores das docas (D4200-VE) e botão **Testar cores**. 1.0.19: leitura dos perfis do aparelho.
@@ -63,6 +65,9 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
     corrigidos (o parâmetro `filter` da API fazia o ASP.NET procurar `filter.page`, `filter.dock`..., e tudo ficava no padrão: página 1 e todas as permanências).
     1.0.41: "vaga vazia" ou "outro caminhão" do Claude numa queda encerra a permanência no começo da queda (`DockStays:VacancyEndsStay`, ligado);
     conferência por foto até `Photos:LiveCheckAiMaxMinutes` (60) depois de o Claude confirmar o caminhão; sem referência, pergunta "há caminhão na vaga?".
+    1.0.42: contagem conferida com o limite do cenário (`DockStays:ThresholdCheckSeconds`, 60 s; 0 desliga): contagem parada em "ocupado" com o limite dizendo
+    "vazio" libera a doca, e o estado repetido pela câmera ao reconectar mantém a permanência; com o Claude ligado, a referência da conferência por foto
+    precisa mostrar um caminhão para ele.
   - Pacotes no Mac, em `publish/` (fora do Git): `ArgusMetadataCollector-<versão>-atualizacao.zip` (só programas e
     interface; não traz `appsettings.json` nem `data/`) e `ArgusMetadataCollector-<versão>-win-x64.zip` (instalação completa).
   - Ao atualizar: parar o serviço, copiar `data\` e `appsettings.json`, extrair por cima, iniciar. Migrações do banco local:
@@ -88,6 +93,32 @@ Monitoramento de docas de caminhão e contagem de pessoas com câmeras Axis (Obj
   - O painel abre sem login, com a chave anon (decisão aceita pelo usuário).
   - O projeto tem uma pasta `drizzle/migrations` própria que não é o banco Docas.
     Não crie migração lá para coisas do coletor.
+
+## Contagem conferida com o limite do cenário (coletor 1.0.42)
+
+- **Caso (D05, 31/12/2026, com a 1.0.41):** o Volvo saiu às 07:27:10 e o Claude viu a vaga vazia às 07:27:32. Às 07:27:34 a câmera mandou a contagem
+  `truck=1 total=1` (algo contado por um instante) e **não mandou mais contagem do cenário 1 por 33 min**, enquanto os cenários 2 a 5 seguiam normais. O coletor
+  calcula a presença pela contagem (`total`), que a câmera só manda quando muda: a doca ficou ocupada, sem queda nenhuma, até 08:00:54, quando o cenário foi
+  salvo de novo no Object Analytics e a câmera reenviou `total=0`. O limite do cenário (evento `Threshold`, condição "Less than 1" do cenário "Verde Fixo")
+  dizia "vazio" o tempo todo.
+- **Sentido do limite:** na D05, `active=1` quer dizer vaga **vazia** (363 de 363 mudanças de 28 a 31/12 batem com a contagem 0; `active=0` com a contagem 1).
+  O coletor não supõe o sentido: aprende nos 3 dias de eventos de cada cenário (`ThresholdStateFilter.ActiveMeansEmpty`, 10 pares ou mais e 90% de acordo;
+  guardado por 1 h em `ThresholdPolarityCache`). Sem sentido definido, nada muda.
+- **Regras (`ThresholdStateFilter`, aplicado em `DockStayService.LoadSamplesAsync`, vale para tempo real, réplica e Qualidade):**
+  1. Contagem parada: o limite diz o contrário da última contagem, que tem 60 s ou mais → vale o limite desde o horário da mudança dele.
+  2. Reconexão: a câmera repete o limite (`Initialized`) com o horário da **última mudança**. Se ela é anterior ao silêncio, nada mudou com o coletor parado,
+     e o silêncio é preenchido: a permanência continua, sem "Interrompida" e sem SEM DADOS. Caso de 31/12, 08:05 e 08:19: coletor parado com o caminhão (entrada
+     08:03:38); a contagem não é repetida na reconexão, e a doca ficava em SEM DADOS até a contagem mudar. Mudança durante o silêncio: fica "Interrompida", como antes.
+  - Até a 1.0.41 todo `Initialized` era descartado. Agora só o do limite é lido, e só por esse filtro (não vira leitura).
+- **Foto de referência (1.0.42):** nessa permanência falsa, as fotos "do caminhão parado" eram da vaga vazia. Quando a contagem voltou a 0 (08:00:54), cada
+  foto da vaga vazia se pareceu com a referência (0,89 a 0,99) e 13 confirmações (`ByAi=0`) juntaram a permanência falsa ao caminhão que entrou às 08:03:38;
+  às 08:03:38 o Claude escreveu "vaga livre", mas com confiança baixa (vale como dúvida). Agora, com o Claude ligado na doca, a referência só confirma pela
+  nota depois de o Claude ver um caminhão nela (`CheckBayAsync`, uma vez por permanência e por foto); "vaga vazia" ou dúvida tiram a referência e a queda
+  segue como sem referência. Sem chave, no limite do dia ou com erro da API, vale a regra de antes.
+- Correção manual feita em 31/12/2026 no coletor de teste: as 13 confirmações (Ids 2065 a 2077 de `DockPresenceProofs`) apagadas com o `sqlite3.exe`, com o serviço
+  parado. Faltam no Supabase: tirar da contagem 07:27:34-08:00:54 e juntar o caminhão desde 08:03:38 (cortado às 08:05 pela parada do serviço).
+- Testes: `ThresholdStateTests` (7) e `An_empty_bay_counted_as_a_truck_does_not_confirm_itself`, `A_real_truck_reference_is_confirmed_once_and_photos_keep_the_dock`.
+  O Claude simulado dos testes passou a responder "há caminhão?" pela foto (a cor do fundo é a vaga vazia) quando o teste não fixa a resposta.
 
 ## Janela do cálculo em tempo real (coletor 1.0.38)
 
@@ -462,8 +493,9 @@ Arquivo `docs/indicadores-eficiencia.sql`, **já aplicado no Supabase Docas**. O
 
 ## Pendências (atualizado em 31/12/2026)
 
-- **Coletor 1.0.41:** criar a tag `v1.0.41`, gerar `publish/ArgusMetadataCollector-1.0.41-atualizacao.zip` no Mac (sem migração nova) e instalar fora dos horários com
-  caminhão na doca. Depois, conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
+- **Coletor 1.0.42:** juntar o PR à `main`, gerar os pacotes no Mac (sem migração nova) e instalar fora dos horários com caminhão na doca. Depois, procurar no log
+  "limite" (sentido aprendido do cenário 1) e "foto de referência da permanência". Evitar reiniciar o coletor com caminhão na vaga até instalar.
+- **Coletor 1.0.41 (instalado em 31/12/2026, 07:48):** conferir nas trocas rápidas se a doca fica Verde logo depois do "vaga vazia" do Claude e se cada caminhão tem a sua permanência.
 - 31/12 02:54:16-04:36:56 separado por SQL em 31/12/2026 (`kind = 'split'`, saída 03:41:19.803, entrada 03:42:09.202; a tela Fotos não oferecia **Separar**, porque o
   vazio tinha sido descartado). 30/12 13:21-14:45 juntado por SQL no mesmo dia (duas linhas `join`).
 - **Coletor 1.0.40 (instalado em 30/12/2026, 05:55):** procurar no log "o Claude respondeu ... sobre a foto" e conferir se as separações automáticas do começo eram

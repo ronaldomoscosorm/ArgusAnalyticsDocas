@@ -84,6 +84,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEventDiscoveryService, EventDiscoveryService>();
         services.AddScoped<IDockMappingService, DockMappingService>();
         services.AddScoped<IDockStayService, DockStayService>();
+        services.AddSingleton<ThresholdPolarityCache>();
         services.AddScoped<IAnalyticsReportService, AnalyticsReportService>();
         services.TryAddSingleton<IEmailSender, AzureCommunicationEmailSender>();
         services.AddScoped<INotificationService, NotificationService>();

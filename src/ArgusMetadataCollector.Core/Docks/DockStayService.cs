@@ -28,9 +28,18 @@ public class DockStayService : IDockStayService
     private readonly IDockMappingService _docks;
     private readonly DockStaySettings _settings;
     private readonly ILogger<DockStayService> _logger;
+    private readonly ThresholdPolarityCache _polarity;
 
-    public DockStayService(CollectorDbContext db, IDockMappingService docks, IOptions<DockStaySettings> settings, ILogger<DockStayService> logger)
+    /// <summary>Evento de limite de um cenário de ocupação (<c>active</c> liga e desliga conforme a contagem).</summary>
+    private const string ThresholdEvent = "Threshold";
+
+    /// <summary>Dias de eventos usados para aprender o sentido do limite de cada cenário.</summary>
+    private const int PolarityHistoryDays = 3;
+
+    public DockStayService(CollectorDbContext db, IDockMappingService docks, IOptions<DockStaySettings> settings, ILogger<DockStayService> logger,
+        ThresholdPolarityCache polarity)
     {
+        _polarity = polarity ?? throw new ArgumentNullException(nameof(polarity));
         _db = db ?? throw new ArgumentNullException(nameof(db));
         _docks = docks ?? throw new ArgumentNullException(nameof(docks));
         _settings = settings?.Value ?? throw new ArgumentNullException(nameof(settings));
@@ -105,14 +114,18 @@ public class DockStayService : IDockStayService
             var events = await _db.MetadataEvents.AsNoTracking()
                 .Where(e => e.CameraId == camera.Key && e.ReceivedAtUtc >= query.FromUtc && e.ReceivedAtUtc < query.ToUtc
                     && e.ScenarioKey != null && keys.Contains(e.ScenarioKey)
-                    // Initialized repete o estado atual com o horário da última mudança, que pode ser de dias antes.
-                    && e.Operation != PropertyOperation.Initialized
+                    // Initialized repete o estado atual com o horário da última mudança, que pode ser de dias antes: só o do limite é lido, à parte
+                    // (ThresholdStateFilter), e não vira leitura.
+                    && (e.Operation != PropertyOperation.Initialized || e.AnalyticsEventType == ThresholdEvent)
                     && e.AnalyticsEventType != ScenarioTypes.PassthroughEvent)
                 .Select(e => new
                 {
                     e.ScenarioKey,
                     Time = e.CameraTimeUtc ?? e.ReceivedAtUtc,
+                    e.ReceivedAtUtc,
+                    e.Operation,
                     e.AnalyticsEventType,
+                    Active = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == "active").Select(i => i.Value).FirstOrDefault(),
                     ScenarioType = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == ScenarioTypes.ItemName)
                         .Select(i => i.Value).FirstOrDefault(),
                     Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == countItem)
@@ -120,15 +133,28 @@ public class DockStayService : IDockStayService
                 })
                 .ToListAsync(cancellationToken);
 
+            var check = _settings.ThresholdCheckSeconds > 0;
+            var polarity = new Dictionary<string, bool>();
+            if (check)
+                foreach (var key in keys)
+                    if (await ActiveMeansEmptyAsync(camera.Key, key, query.ToUtc, cancellationToken) is { } inverse)
+                        polarity[key] = inverse;
+
             foreach (var dock in camera.GroupBy(m => m.DockCode, StringComparer.OrdinalIgnoreCase))
             {
                 var samples = new List<DockSample>();
+                var thresholds = new List<ThresholdReading>();
                 var ignored = 0;
                 foreach (var e in events)
                 {
                     if (ScenarioTypes.IsCounting(e.ScenarioType))
                         continue;
                     if (!string.Equals(resolver.Resolve(camera.Key, e.ScenarioKey, e.Time), dock.Key, StringComparison.OrdinalIgnoreCase))
+                        continue;
+                    var initialized = e.Operation == PropertyOperation.Initialized;
+                    if (e.AnalyticsEventType == ThresholdEvent && e.Active is "0" or "1")
+                        thresholds.Add(new ThresholdReading(e.Time, e.ReceivedAtUtc, e.ScenarioKey!, e.Active == "1", initialized));
+                    if (initialized)
                         continue;
                     int? count = null;
                     if (string.IsNullOrEmpty(e.AnalyticsEventType))
@@ -140,10 +166,54 @@ public class DockStayService : IDockStayService
                     }
                     samples.Add(new DockSample(e.Time, e.ScenarioKey!, count));
                 }
-                docks.Add(new DockSamples(camera.Key, dock.Key, dock.Select(m => m.ScenarioKey).Distinct().OrderBy(k => k).ToList(), samples, ignored));
+                IReadOnlyList<DockSample> checkedSamples = samples;
+                if (polarity.Count > 0 && thresholds.Count > 0)
+                {
+                    checkedSamples = ThresholdStateFilter.Apply(samples, thresholds, polarity, TimeSpan.FromSeconds(_settings.ThresholdCheckSeconds),
+                        TimeSpan.FromSeconds(_settings.MaxSilenceSeconds), out var corrections, out var bridges);
+                    if (corrections + bridges > 0)
+                        _logger.LogDebug("Doca {Dock}: limite do cenário corrigiu {Corrections} contagem(ns) parada(s) e manteve {Bridges} reconexão(ões)",
+                            dock.Key, corrections, bridges);
+                }
+                docks.Add(new DockSamples(camera.Key, dock.Key, dock.Select(m => m.ScenarioKey).Distinct().OrderBy(k => k).ToList(), checkedSamples, ignored));
             }
         }
         return docks;
+    }
+
+    /// <summary>
+    /// Sentido do limite do cenário (<see cref="ThresholdStateFilter.ActiveMeansEmpty"/>), aprendido nos três dias até <paramref name="untilUtc"/> e
+    /// guardado por uma hora.
+    /// </summary>
+    private async Task<bool?> ActiveMeansEmptyAsync(int cameraId, string scenarioKey, DateTime untilUtc, CancellationToken cancellationToken)
+    {
+        if (_polarity.TryGet(cameraId, scenarioKey, out var cached))
+            return cached;
+        var from = untilUtc.AddDays(-PolarityHistoryDays);
+        var countItem = _settings.CountItemName;
+        var history = await _db.MetadataEvents.AsNoTracking()
+            .Where(e => e.CameraId == cameraId && e.ScenarioKey == scenarioKey && e.ReceivedAtUtc >= from && e.ReceivedAtUtc < untilUtc
+                && e.Operation != PropertyOperation.Initialized && (e.AnalyticsEventType == "" || e.AnalyticsEventType == null || e.AnalyticsEventType == ThresholdEvent))
+            .Select(e => new
+            {
+                Time = e.CameraTimeUtc ?? e.ReceivedAtUtc,
+                e.ReceivedAtUtc,
+                e.AnalyticsEventType,
+                Count = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == countItem).Select(i => i.Value).FirstOrDefault(),
+                Active = e.Items.Where(i => i.Group == MessageItemGroup.Data && i.Name == "active").Select(i => i.Value).FirstOrDefault(),
+            })
+            .ToListAsync(cancellationToken);
+        var counts = history.Where(e => e.AnalyticsEventType != ThresholdEvent)
+            .Select(e => int.TryParse(e.Count, NumberStyles.None, CultureInfo.InvariantCulture, out var c) ? new DockSample(e.Time, scenarioKey, c) : default)
+            .Where(s => s != default).ToList();
+        var thresholds = history.Where(e => e.AnalyticsEventType == ThresholdEvent && e.Active is "0" or "1")
+            .Select(e => new ThresholdReading(e.Time, e.ReceivedAtUtc, scenarioKey, e.Active == "1", false)).ToList();
+        var value = ThresholdStateFilter.ActiveMeansEmpty(counts, thresholds);
+        _polarity.Set(cameraId, scenarioKey, value);
+        _logger.LogInformation("Câmera {Camera}, cenário {Scenario}: limite {Meaning} ({Thresholds} mudança(s) do limite em {Days} dias)", cameraId, scenarioKey,
+            value switch { true => "ativo = vaga vazia", false => "ativo = vaga ocupada", null => "sem sentido definido; não é usado" },
+            thresholds.Count, PolarityHistoryDays);
+        return value;
     }
 
     /// <inheritdoc />

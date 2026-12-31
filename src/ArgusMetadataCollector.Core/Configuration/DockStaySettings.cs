@@ -39,6 +39,13 @@ public class DockStaySettings
     /// </summary>
     public bool VacancyEndsStay { get; set; } = true;
 
+    /// <summary>
+    /// Confere a contagem com o limite (<c>Threshold</c>) do mesmo cenário (padrão 60 s; 0 desliga): quando o limite diz o contrário de uma contagem
+    /// com pelo menos este tempo, vale o limite; e o estado repetido pela câmera ao reconectar mantém a permanência se nada mudou enquanto o coletor
+    /// esteve parado. Ver <c>ThresholdStateFilter</c>.
+    /// </summary>
+    public int ThresholdCheckSeconds { get; set; } = 60;
+
     /// <summary>Duração mínima, em segundos, para uma permanência ser considerada. Padrão: 60.</summary>
     /// <remarks>Descarta detecções curtas de manobra e passagem. As descartadas são contadas no resumo.</remarks>
     public int MinimumDurationSeconds { get; set; } = 60;

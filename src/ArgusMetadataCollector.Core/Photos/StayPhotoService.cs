@@ -726,6 +726,8 @@ public class StayPhotoService : IStayPhotoService
         await ReadAnswerAsync(setting, open, gap, cancellationToken);
         if (gap.Released || gap.LastCheckUtc is { } last && now - last < TimeSpan.FromSeconds(Math.Max(2, _settings.LiveCheckIntervalSeconds) - 1))
             return;
+        if (gap.Reference is not null && !gap.ReferenceTrusted && !await CheckReferenceAsync(setting, open, tracking, gap, region, cancellationToken))
+            return;
         if (gap.Reference is null)
         {
             // Sem foto confiável do caminhão parado de antes da queda, não há com o que comparar: pergunta ao Claude se há caminhão na vaga, numa foto
@@ -795,6 +797,53 @@ public class StayPhotoService : IStayPhotoService
         }
     }
 
+    /// <summary>
+    /// Com o Claude ligado na doca, a foto de referência só confirma o caminhão pela nota depois de o Claude ver um caminhão nela. Verdadeiro quando a
+    /// conferência pode seguir neste ciclo; falso enquanto espera a resposta. "Vaga vazia" ou dúvida tiram a referência: a queda segue como sem
+    /// referência (pergunta ao Claude sobre a foto atual).
+    /// </summary>
+    /// <remarks>
+    /// D05 em 31/12/2026: a câmera contou 1 caminhão às 07:27:34 com a vaga vazia e a contagem parou ali. As fotos "do caminhão parado" dessa
+    /// permanência eram da vaga vazia; quando a contagem voltou a 0 (08:00:54), cada foto da vaga vazia se pareceu com a referência (notas 0,89 a 0,99)
+    /// e 13 confirmações juntaram a permanência falsa ao caminhão que entrou às 08:03:38.
+    /// </remarks>
+    private async Task<bool> CheckReferenceAsync(DockPhotoSetting setting, StayPhotoSet open, StayPhotoRuntime.Tracking tracking, StayPhotoRuntime.LiveGap gap,
+        PhotoRegion region, CancellationToken cancellationToken)
+    {
+        if (!setting.AiCheck)
+        {
+            gap.ReferenceTrusted = true;
+            return true;
+        }
+        var candidate = gap.Reference!;
+        if (tracking.Reference is not { } check || check.SetId != open.Id || !check.Photo.AsSpan().SequenceEqual(candidate))
+        {
+            // Sem chave ou no limite do dia: vale a regra de antes, só pela nota.
+            if (await AskBayAsync(candidate, region, cancellationToken) is not { } question)
+            {
+                gap.ReferenceTrusted = true;
+                return true;
+            }
+            tracking.Reference = new StayPhotoRuntime.ReferenceCheck(open.Id, candidate, question.Answer);
+            return false;
+        }
+        if (check.Truck is null)
+        {
+            if (!check.Answer.IsCompleted)
+                return false;
+            var answer = Note(await check.Answer);
+            // Erro (sem internet, sem crédito): não dá para conferir, e vale a regra de antes.
+            check.Truck = answer.Error is not null || answer.Verdict == PhotoAiVerdict.TruckInBay;
+            _logger.LogInformation("Fotos da doca {Dock}: foto de referência da permanência de {Start:o}, o Claude respondeu {Verdict}: {Reason}",
+                setting.DockCode, open.StayStartUtc, answer.Verdict, answer.Reason ?? answer.Error);
+        }
+        if (check.Truck == true)
+            gap.ReferenceTrusted = true;
+        else
+            gap.Reference = null;
+        return true;
+    }
+
     private async Task SaveProofAsync(DockPhotoSetting setting, StayPhotoSet open, StayPhotoRuntime.LiveGap gap, byte[] bytes, DateTime at, double score,
         bool byAi, CancellationToken cancellationToken)
     {
@@ -822,8 +871,11 @@ public class StayPhotoService : IStayPhotoService
             case PhotoAiVerdict.SameTruck:
             case PhotoAiVerdict.TruckInBay:
                 // "Caminhão na vaga" responde à pergunta feita sem referência: a foto confirmada passa a ser a referência da queda.
-                if (answer.Verdict == PhotoAiVerdict.TruckInBay)
-                    gap.Reference ??= question.Photo;
+                if (answer.Verdict == PhotoAiVerdict.TruckInBay && gap.Reference is null)
+                {
+                    gap.Reference = question.Photo;
+                    gap.ReferenceTrusted = true;
+                }
                 var renewed = gap.AiConfirmedUtc is not null;
                 gap.AiConfirmedUtc = question.AtUtc;
                 if (renewed)
